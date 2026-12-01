@@ -44,6 +44,7 @@ public class PublicApiTests
         var exported = typeof(BrantaService).Assembly.GetExportedTypes().Select(t => t.Name).ToHashSet();
         Assert.DoesNotContain("DestinationTypes", exported);
         Assert.DoesNotContain("EvmTokenRail", exported);
+        Assert.DoesNotContain("SolanaTokenRail", exported);
         Assert.DoesNotContain("BrantaClient", exported);
         Assert.DoesNotContain("QRParser", exported);
         Assert.DoesNotContain("AesEncryption", exported);
@@ -92,6 +93,9 @@ public class PublicApiTests
         // The rail table and its helpers stay internal.
         Assert.Null(type.GetMethod("EvmTokenType", BindingFlags.Public | BindingFlags.Static));
         Assert.Null(type.GetField("EvmTokenRails", BindingFlags.Public | BindingFlags.Static));
+        Assert.Null(type.GetField("SolanaTokenRails", BindingFlags.Public | BindingFlags.Static));
+        Assert.Null(type.GetMethod("SolanaTokenType", BindingFlags.Public | BindingFlags.Static));
+        Assert.Null(type.GetMethod("IsSolanaType", BindingFlags.Public | BindingFlags.Static));
         Assert.Null(type.GetMethod("IsSecretKeyAddress", BindingFlags.Public | BindingFlags.Static));
     }
 

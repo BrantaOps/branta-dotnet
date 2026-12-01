@@ -840,6 +840,188 @@ public class BrantaServiceTests
         ExpectNoLookup();
     }
 
+    private const string SolanaUsdtRecipient = "DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL";
+    private const string SolanaSwappedRecipient = "H7yyW3Sf7DMRwpovc3DaAsJrkrZ7qxthwdxi45V1EgvA";
+    private const string Bech32LookingSolanaRecipient = "bc1Q7xqzJ8nVdh2YtqkRw3PfLmTs6BaUe9GcXz";
+
+    public static IEnumerable<object[]> SolanaRails() =>
+        DestinationTypes.SolanaTokenRails.Select(r => new object[] { r.Type });
+
+    private static string SolanaRecipientFor(DestinationType type) =>
+        type == DestinationType.UsdtSolana ? SolanaUsdtRecipient : UsdcSolanaAddress;
+
+    private static string SolanaMint(DestinationType type) =>
+        DestinationTypes.SolanaTokenRails.Single(r => r.Type == type).Mint;
+
+    /// <summary>Solana Pay transfer URI for a rail, with the branta params.</summary>
+    private static string SolanaUri(DestinationType type, string recipient, string encrypted, string secret = Secret, string amount = "50") =>
+        $"solana:{recipient}?spl-token={SolanaMint(type)}&amount={amount}" +
+        $"&branta_id={Uri.EscapeDataString(encrypted)}&branta_secret={Uri.EscapeDataString(secret)}";
+
+    [Theory]
+    [MemberData(nameof(SolanaRails))]
+    public async Task Verify_SolanaPay_EveryRailMatchesAndSetsMatchedDestinations(DestinationType type)
+    {
+        var recipient = SolanaRecipientFor(type);
+        var encrypted = ServePayment((type, recipient));
+
+        var result = await _service.VerifyAsync(SolanaUri(type, recipient, encrypted[0]));
+
+        _clientMock.Verify(c => c.GetPaymentsAsync(encrypted[0], It.IsAny<BrantaApiOptions?>(), It.IsAny<CancellationToken>()), Times.Once);
+        ExpectMatch(result);
+        Assert.Single(result.MatchedDestinations!);
+        Assert.Equal(type, result.MatchedDestinations![0].Type);
+        Assert.Equal(recipient, result.MatchedDestinations[0].Value);
+        Assert.False(result.MatchedDestinations[0].IsEncrypted);
+        Assert.Contains("#k-zk-0=", result.VerifyUrl);
+    }
+
+    [Fact]
+    public async Task Verify_SolanaPay_AmountIsNotBound()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtSolana, SolanaUsdtRecipient));
+
+        var result = await _service.VerifyAsync(
+            SolanaUri(DestinationType.UsdtSolana, SolanaUsdtRecipient, encrypted[0], amount: "999999"));
+
+        ExpectMatch(result);
+    }
+
+    [Theory]
+    [MemberData(nameof(SolanaRails))]
+    public async Task Verify_SolanaPay_SwappedRecipientIsTampered(DestinationType type)
+    {
+        var encrypted = ServePayment((type, SolanaRecipientFor(type)));
+
+        var result = await _service.VerifyAsync(SolanaUri(type, SolanaSwappedRecipient, encrypted[0]));
+
+        ExpectTampered(result);
+        Assert.Null(result.MatchedDestinations);
+        Assert.DoesNotContain('#', result.VerifyUrl);
+    }
+
+    [Fact]
+    public async Task Verify_SolanaPay_RecipientDifferingOnlyByCase_IsTampered()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtSolana, SolanaUsdtRecipient));
+        var flipped = "d" + SolanaUsdtRecipient[1..];
+
+        ExpectTampered(await _service.VerifyAsync(SolanaUri(DestinationType.UsdtSolana, flipped, encrypted[0])));
+    }
+
+    [Fact]
+    public async Task Verify_SolanaPay_RecipientStartingWithABech32Prefix_IsStillCaseSensitive()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtSolana, Bech32LookingSolanaRecipient));
+        // Verify decrypts the served payment in place, so serve a fresh one for the second scan.
+        var match = await _service.VerifyAsync(SolanaUri(DestinationType.UsdtSolana, Bech32LookingSolanaRecipient, encrypted[0]));
+        ExpectMatch(match);
+        Assert.Equal(Bech32LookingSolanaRecipient, match.MatchedDestinations![0].Value);
+
+        encrypted = ServePayment((DestinationType.UsdtSolana, Bech32LookingSolanaRecipient));
+        var lowered = Bech32LookingSolanaRecipient.Replace('Q', 'q');
+        ExpectTampered(await _service.VerifyAsync(SolanaUri(DestinationType.UsdtSolana, lowered, encrypted[0])));
+    }
+
+    [Fact]
+    public async Task Verify_SolanaPay_UsdcScanAgainstUsdtOnlyPayment_IsUnknownAndStaysEncrypted()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtSolana, SolanaUsdtRecipient));
+
+        var result = await _service.VerifyAsync(SolanaUri(DestinationType.UsdcSolana, SolanaUsdtRecipient, encrypted[0]));
+
+        ExpectUnknown(result);
+        Assert.Null(result.MatchedDestinations);
+        _aesEncryptionMock.Verify(e => e.Decrypt(encrypted[0], It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Verify_SolanaPay_DualTokenPayment_BindsOnlyTheScannedToken()
+    {
+        var encrypted = ServePayment(
+            (DestinationType.UsdtSolana, SolanaUsdtRecipient),
+            (DestinationType.UsdcSolana, UsdcSolanaAddress));
+
+        var result = await _service.VerifyAsync(SolanaUri(DestinationType.UsdcSolana, UsdcSolanaAddress, encrypted[1]));
+
+        ExpectMatch(result);
+        Assert.True(result.Payments![0].Destinations[0].IsEncrypted);
+        Assert.Equal(encrypted[0], result.Payments[0].Destinations[0].Value);
+        Assert.False(result.Payments[0].Destinations[1].IsEncrypted);
+        Assert.Single(result.MatchedDestinations!);
+        Assert.Equal(DestinationType.UsdcSolana, result.MatchedDestinations![0].Type);
+    }
+
+    [Fact]
+    public async Task Verify_SolanaPay_SchemeAndKeysAreCaseInsensitive()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtSolana, SolanaUsdtRecipient));
+        var qr = $"SOLANA:{SolanaUsdtRecipient}?SPL-TOKEN={SolanaMint(DestinationType.UsdtSolana)}" +
+                 $"&Branta_Id={Uri.EscapeDataString(encrypted[0])}&BRANTA_SECRET={Secret}";
+
+        ExpectMatch(await _service.VerifyAsync(qr));
+    }
+
+    public static IEnumerable<object[]> UnbindableSolanaForms()
+    {
+        var mint = DestinationTypes.SolanaTokenRails.Single(r => r.Type == DestinationType.UsdtSolana).Mint;
+        var tail = $"branta_id=abc&branta_secret={Secret}";
+        string[] forms =
+        [
+            // No spl-token: native SOL.
+            $"solana:{SolanaUsdtRecipient}?amount=1&{tail}",
+            // Unlisted, lowercased, and uppercased mints.
+            $"solana:{SolanaUsdtRecipient}?spl-token={SolanaUsdtRecipient}&{tail}",
+            $"solana:{SolanaUsdtRecipient}?spl-token={mint.ToLowerInvariant()}&{tail}",
+            $"solana:{SolanaUsdtRecipient}?spl-token={mint.ToUpperInvariant()}&{tail}",
+            // Transaction-request URL.
+            $"solana:https://example.com/pay?spl-token={mint}&{tail}",
+            // Recipient is not base58, or is empty.
+            $"solana:not-a-solana-address?spl-token={mint}&{tail}",
+            $"solana:?spl-token={mint}&{tail}",
+            // A slash before the recipient is not the documented shape.
+            $"solana:/{SolanaUsdtRecipient}?spl-token={mint}&{tail}",
+            $"solana://{SolanaUsdtRecipient}?spl-token={mint}&{tail}",
+            // The "?" is inside the fragment, so there is no query.
+            $"solana:{SolanaUsdtRecipient}#x?spl-token={mint}&{tail}",
+            // Wrong scheme.
+            $"sol:{SolanaUsdtRecipient}?spl-token={mint}&{tail}",
+            // Not parseable as a URI.
+            "solana://[bad/transfer",
+        ];
+        return forms.Select(f => new object[] { f });
+    }
+
+    [Theory]
+    [MemberData(nameof(UnbindableSolanaForms))]
+    public async Task Verify_UnbindableSolanaForms_AreUnknownWithoutLookup(string qr)
+    {
+        var result = await _service.VerifyAsync(qr);
+
+        ExpectUnknown(result);
+        Assert.DoesNotContain('#', result.VerifyUrl);
+        ExpectNoLookup();
+    }
+
+    [Theory]
+    [MemberData(nameof(SolanaRails))]
+    public async Task Verify_SolanaPay_WithoutBrantaParams_IsUnknownWithoutLookup(DestinationType type)
+    {
+        var result = await _service.VerifyAsync($"solana:{SolanaRecipientFor(type)}?spl-token={SolanaMint(type)}&amount=1");
+
+        ExpectUnknown(result);
+        Assert.DoesNotContain('#', result.VerifyUrl);
+        ExpectNoLookup();
+    }
+
+    [Fact]
+    public async Task Verify_BareSolanaAddresses_AreUnknownWithoutLookup()
+    {
+        ExpectUnknown(await _service.VerifyAsync(SolanaUsdtRecipient));
+        ExpectUnknown(await _service.VerifyAsync(SolanaSwappedRecipient));
+        ExpectNoLookup();
+    }
+
     [Theory]
     [InlineData("pol", UsdtPolygonAddress)]
     [InlineData("eth", UsdtEthereumAddress)]

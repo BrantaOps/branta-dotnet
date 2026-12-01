@@ -283,4 +283,50 @@ public class StagingExampleQRCodeTests
         var result = await _service.VerifyAsync("0x278297528c32eCa01295B0d2135984d3442ec963");
         Assert.Equal(VerifyStatus.Unknown, result.Status);
     }
+
+    // Staging Solana Pay examples from the docs. They expire 2027-12-01 and need regenerating then.
+    public static IEnumerable<object[]> SolanaMatches() => new[]
+    {
+        new object[]
+        {
+            "solana:H7yyW3Sf7DMRwpovc3DaAsJrkrZ7qxthwdxi45V1EgvA?spl-token=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&amount=1&branta_id=1hcPwW0XevzHtnYOhdFw0AHlAOAVq54M5XrasR5t1uMngeqvm9cX6LJ%2FOZMOAuj3mVQbJjByWAYk%2BpRj%2FGbL2oPUq1hBOaRx&branta_secret=18fc5035-d9ba-40b8-a488-91e57e30d6c8",
+            DestinationType.UsdcSolana,
+        },
+        new object[]
+        {
+            "solana:DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL?spl-token=Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB&amount=1&branta_id=vk1kLGXiz5%2F%2BzcEW8m%2FFgYIwk3J8Sb33iip%2Bra2gAjMIubRpxO039LmRYVhxiTRsXOHFoWcNTNNEeKvAd4CHOPmF0Dxb9VOk&branta_secret=0dbbefdb-241a-465f-9292-9f6ff5373ca0",
+            DestinationType.UsdtSolana,
+        },
+    };
+
+    public static IEnumerable<object[]> SolanaTampered() => new[]
+    {
+        "solana:DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL?spl-token=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&amount=1&branta_id=1hcPwW0XevzHtnYOhdFw0AHlAOAVq54M5XrasR5t1uMngeqvm9cX6LJ%2FOZMOAuj3mVQbJjByWAYk%2BpRj%2FGbL2oPUq1hBOaRx&branta_secret=18fc5035-d9ba-40b8-a488-91e57e30d6c8",
+        "solana:H7yyW3Sf7DMRwpovc3DaAsJrkrZ7qxthwdxi45V1EgvA?spl-token=Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB&amount=1&branta_id=vk1kLGXiz5%2F%2BzcEW8m%2FFgYIwk3J8Sb33iip%2Bra2gAjMIubRpxO039LmRYVhxiTRsXOHFoWcNTNNEeKvAd4CHOPmF0Dxb9VOk&branta_secret=0dbbefdb-241a-465f-9292-9f6ff5373ca0",
+    }.Select(qr => new object[] { qr });
+
+    [LiveTheory]
+    [MemberData(nameof(SolanaMatches))]
+    public async Task SolanaPay_ReturnsMatch(string qr, DestinationType type)
+    {
+        var result = await _service.VerifyAsync(qr);
+        Assert.Equal(VerifyStatus.Match, result.Status);
+        Assert.Equal(type, Assert.Single(result.MatchedDestinations!).Type);
+    }
+
+    [LiveTheory]
+    [MemberData(nameof(SolanaTampered))]
+    public async Task SolanaPay_Tampered_ReturnsTampered(string qr)
+    {
+        var result = await _service.VerifyAsync(qr);
+        Assert.Equal(VerifyStatus.Tampered, result.Status);
+        Assert.Null(result.MatchedDestinations);
+    }
+
+    [LiveFact]
+    public async Task BareSolanaAddress_ReturnsUnknown()
+    {
+        var result = await _service.VerifyAsync("H7yyW3Sf7DMRwpovc3DaAsJrkrZ7qxthwdxi45V1EgvA");
+        Assert.Equal(VerifyStatus.Unknown, result.Status);
+    }
 }
