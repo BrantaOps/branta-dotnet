@@ -27,7 +27,8 @@ internal class QRParser
 
     /// <summary>
     /// Destination types this scan may decrypt. An ERC-681 scan sets exactly one type, from its chain id
-    /// and token contract. A bitcoin scan sets <c>BitcoinAddress</c>.
+    /// and token contract. A Solana Pay scan sets exactly one type, from its <c>spl-token</c> mint.
+    /// A bitcoin scan sets <c>BitcoinAddress</c>.
     /// </summary>
     public IReadOnlyList<DestinationKind>? ExpectedSecretKeyTypes { get; private set; }
 
@@ -37,9 +38,10 @@ internal class QRParser
     {
         var text = NormalizeQrText(qrText);
 
-        if (text.StartsWith("ethereum:", StringComparison.OrdinalIgnoreCase))
+        var isErc681 = text.StartsWith("ethereum:", StringComparison.OrdinalIgnoreCase);
+        if (isErc681 || text.StartsWith("solana:", StringComparison.OrdinalIgnoreCase))
         {
-            var transfer = ParseErc681(text);
+            var transfer = isErc681 ? ParseErc681(text) : ParseSolanaPay(text);
             if (transfer == null)
             {
                 // Not a supported token transfer. Reads no branta params and cannot verify.
@@ -210,6 +212,31 @@ internal class QRParser
         var query = ParseQueryString(ExtractQuery(text));
         if (!query.TryGetValue("address", out var address) || !IsEvmAddress(address)) return null;
         return (type.Value, address);
+    }
+
+    private static bool IsSolanaAddress(string value) =>
+        value.Length is >= 32 and <= 44
+        && value.All(c => char.IsAsciiLetterOrDigit(c) && c is not ('0' or 'O' or 'I' or 'l'));
+
+    /// <summary>
+    /// Solana Pay transfer <c>solana:&lt;recipient&gt;?spl-token=&lt;mint&gt;</c>. The mint selects one destination type.
+    /// The recipient is the raw text up to the first <c>?</c> or <c>#</c> and must be base58. It is case-sensitive.
+    /// <c>solana:/&lt;addr&gt;</c> is not the documented shape. <c>amount</c> is not bound.
+    /// Returns null for anything else: a missing or unlisted mint (native SOL), a transaction-request URL,
+    /// or a recipient that is not base58.
+    /// </summary>
+    private static (DestinationKind Type, string Address)? ParseSolanaPay(string text)
+    {
+        var after = text[(text.IndexOf(':') + 1)..];
+        var end = after.IndexOfAny(['?', '#']);
+        var recipient = end < 0 ? after : after[..end];
+        if (!IsSolanaAddress(recipient)) return null;
+
+        var query = ParseQueryString(ExtractQuery(text));
+        if (!query.TryGetValue("spl-token", out var mint)) return null;
+        var type = DestinationTypes.SolanaTokenType(mint);
+        if (type == null) return null;
+        return (type.Value, recipient);
     }
 
     private static string? GetDestination(string text)

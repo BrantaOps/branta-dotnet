@@ -334,7 +334,7 @@ public class BrantaService : IBrantaService
 
             decryptedExpectedRail = true;
             // A same-type sibling with a different address stays encrypted.
-            if (expectedOnChainAddress != null && !AddressesMatch(decrypted, expectedOnChainAddress))
+            if (expectedOnChainAddress != null && !AddressesMatch(decrypted, expectedOnChainAddress, DestinationTypes.IsSolanaType(destination.Type.Value)))
             {
                 continue;
             }
@@ -473,8 +473,12 @@ public class BrantaService : IBrantaService
         return parser.ExpectedSecretKeyTypes.ToHashSet();
     }
 
-    private static bool AddressesMatch(string a, string b)
+    private static bool AddressesMatch(string a, string b, bool caseSensitive = false)
     {
+        // Solana addresses are base58, so compare them exactly. Skip the bech32 and 0x folds:
+        // a base58 address can begin with "bc1".
+        if (caseSensitive) return a == b;
+
         static bool IsBech32(string v) =>
             v.StartsWith("bc1", StringComparison.OrdinalIgnoreCase) ||
             v.StartsWith("tb1", StringComparison.OrdinalIgnoreCase) ||

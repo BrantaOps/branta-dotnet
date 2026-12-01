@@ -211,12 +211,155 @@ public class QRParserTests
         Assert.False(result.Destinations[0].SecretKey);
     }
 
+    private const string SolanaRecipient = "DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL";
+    private const string UsdcMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    private const string UsdtMint = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+
+    public static IEnumerable<object[]> SolanaRails() =>
+        DestinationTypes.SolanaTokenRails.Select(r => new object[] { r.Type });
+
+    [Theory]
+    [MemberData(nameof(SolanaRails))]
+    public void QRParser_SolanaPay_EveryRailBindsTheRecipientAndOneType(DestinationType type)
+    {
+        var rail = DestinationTypes.SolanaTokenRails.Single(r => r.Type == type);
+        var result = new QRParser(
+            $"solana:{SolanaRecipient}?spl-token={rail.Mint}&amount=50.0&branta_id=abc%2Bdef%3D&branta_secret=sec");
+
+        Assert.Equal(SolanaRecipient, result.Destination);
+        Assert.Single(result.Destinations);
+        Assert.Equal(type, result.DestinationType);
+        Assert.True(result.Destinations[0].SecretKey);
+        Assert.Equal([type], result.ExpectedSecretKeyTypes);
+        Assert.Equal("abc+def=", result.OnChainEncryptionText);
+        Assert.Equal("sec", result.OnChainEncryptionSecret);
+    }
+
+    [Fact]
+    public void QRParser_SolanaPay_MintsSelectUsdcAndUsdt()
+    {
+        Assert.Equal(DestinationType.UsdcSolana, new QRParser($"solana:{SolanaRecipient}?spl-token={UsdcMint}").DestinationType);
+        Assert.Equal(DestinationType.UsdtSolana, new QRParser($"solana:{SolanaRecipient}?spl-token={UsdtMint}").DestinationType);
+    }
+
+    [Fact]
+    public void QRParser_SolanaPay_SchemeAndKeysAreCaseInsensitive_FirstRepeatedKeyWins()
+    {
+        var result = new QRParser(
+            $"SOLANA:{SolanaRecipient}?SPL-Token={UsdtMint}&spl-token={UsdcMint}&Branta_Id=id&BRANTA_SECRET=sec&branta_id=other");
+
+        Assert.Equal(SolanaRecipient, result.Destination);
+        Assert.Equal(DestinationType.UsdtSolana, result.DestinationType);
+        Assert.Equal("id", result.OnChainEncryptionText);
+        Assert.Equal("sec", result.OnChainEncryptionSecret);
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("999999")]
+    public void QRParser_SolanaPay_AmountIsNotPartOfTheBinding(string amount)
+    {
+        var result = new QRParser(
+            $"solana:{SolanaRecipient}?spl-token={UsdtMint}&amount={amount}&branta_id=abc&branta_secret=1234");
+
+        Assert.Equal(SolanaRecipient, result.Destination);
+        Assert.Single(result.Destinations);
+        Assert.Equal([DestinationType.UsdtSolana], result.ExpectedSecretKeyTypes);
+    }
+
+    [Fact]
+    public void QRParser_SolanaPay_FragmentAfterTheQueryIsDropped()
+    {
+        var result = new QRParser(
+            $"solana:{SolanaRecipient}?spl-token={UsdtMint}&branta_id=a&branta_secret=b#spl-token={UsdcMint}");
+
+        Assert.Equal(DestinationType.UsdtSolana, result.DestinationType);
+        Assert.Equal("a", result.OnChainEncryptionText);
+        Assert.Equal("b", result.OnChainEncryptionSecret);
+    }
+
+    [Fact]
+    public void QRParser_SolanaPay_AQueryAfterAFragmentIsNotRead()
+    {
+        var result = new QRParser(
+            $"solana:{SolanaRecipient}#x?spl-token={UsdtMint}&branta_id=abc&branta_secret=1234");
+
+        Assert.Null(result.DestinationType);
+        Assert.Null(result.OnChainEncryptionText);
+        Assert.Null(result.ExpectedSecretKeyTypes);
+    }
+
+    public static IEnumerable<object[]> UnbindableSolanaForms()
+    {
+        var tail = "branta_id=abc&branta_secret=1234";
+        string[] forms =
+        [
+            // No spl-token: native SOL.
+            $"solana:{SolanaRecipient}?amount=50.0&{tail}",
+            $"solana:{SolanaRecipient}?spl-token=&{tail}",
+            // The mint is not a listed token, and mints are case-sensitive.
+            $"solana:{SolanaRecipient}?spl-token={SolanaRecipient}&{tail}",
+            $"solana:{SolanaRecipient}?spl-token={UsdtMint.ToLowerInvariant()}&{tail}",
+            $"solana:{SolanaRecipient}?spl-token={UsdtMint.ToUpperInvariant()}&{tail}",
+            // Transaction-request URL.
+            $"solana:https://example.com/pay?spl-token={UsdtMint}&{tail}",
+            // Recipient is empty, too short or long, or not base58.
+            $"solana:?spl-token={UsdtMint}&{tail}",
+            $"solana:short?spl-token={UsdtMint}&{tail}",
+            $"solana:{new string('1', 31)}?spl-token={UsdtMint}&{tail}",
+            $"solana:{new string('1', 45)}?spl-token={UsdtMint}&{tail}",
+            $"solana:{SolanaRecipient[..^1]}0?spl-token={UsdtMint}&{tail}",
+            $"solana:{SolanaRecipient[..^1]}O?spl-token={UsdtMint}&{tail}",
+            $"solana:{SolanaRecipient[..^1]}I?spl-token={UsdtMint}&{tail}",
+            $"solana:{SolanaRecipient[..^1]}l?spl-token={UsdtMint}&{tail}",
+            // Path is taken raw: no slash stripping, no percent-decoding, no extra segments.
+            $"solana:/{SolanaRecipient}?spl-token={UsdtMint}&{tail}",
+            $"solana://{SolanaRecipient}?spl-token={UsdtMint}&{tail}",
+            $"solana:%44{SolanaRecipient[1..]}?spl-token={UsdtMint}&{tail}",
+            $"solana:{SolanaRecipient}/transfer?spl-token={UsdtMint}&{tail}",
+            // The "?" is inside the fragment, so there is no query.
+            $"solana:{SolanaRecipient}#x?spl-token={UsdtMint}&{tail}",
+            // Wrong scheme.
+            $"sol:{SolanaRecipient}?spl-token={UsdtMint}&{tail}",
+        ];
+        return forms.Select(f => new object[] { f });
+    }
+
+    [Theory]
+    [MemberData(nameof(UnbindableSolanaForms))]
+    public void QRParser_SolanaPay_UnbindableFormsDoNotBind(string qr)
+    {
+        var result = new QRParser(qr);
+
+        Assert.Null(result.DestinationType);
+        Assert.Null(result.ExpectedSecretKeyTypes);
+        Assert.Null(result.OnChainEncryptionText);
+        Assert.Null(result.OnChainEncryptionSecret);
+        Assert.False(result.Destinations[0].SecretKey);
+    }
+
+    [Theory]
+    [InlineData(32)]
+    [InlineData(44)]
+    public void QRParser_SolanaPay_RecipientLengthBoundsAreInclusive(int length)
+    {
+        var recipient = new string('1', length);
+        var result = new QRParser($"solana:{recipient}?spl-token={UsdtMint}");
+
+        Assert.Equal(recipient, result.Destination);
+        Assert.Equal(DestinationType.UsdtSolana, result.DestinationType);
+    }
+
     [Fact]
     public void QRParser_UnparseableOrNonAsciiInput_IsAnUntypedDestination()
     {
         var bad = new QRParser("ethereum://[bad/transfer");
         Assert.Equal("ethereum://[bad/transfer", bad.Destination);
         Assert.Null(bad.DestinationType);
+
+        var badSolana = new QRParser("solana://[bad/transfer");
+        Assert.Equal("solana://[bad/transfer", badSolana.Destination);
+        Assert.Null(badSolana.DestinationType);
 
         foreach (var text in new[] { "ethereum:é@8453/transfer?address=é", "ethereum:0xé@é/transfer#é?é", "ethereum:\U0001F600@\U0001F600/transfer" })
             Assert.Null(new QRParser(text).DestinationType);

@@ -20,9 +20,23 @@ public class MultiRailRoundTripTests
     [
         [DestinationType.UsdtTron, "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"],
         [DestinationType.UsdtTon, "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"],
-        [DestinationType.UsdtSolana, "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"],
-        [DestinationType.UsdcSolana, "7EqQdEULxWcraVx3mXKFjc84LhCkMGZCkRuDofycyinf"],
     ];
+
+    private const string SolanaUsdcRecipient = "H7yyW3Sf7DMRwpovc3DaAsJrkrZ7qxthwdxi45V1EgvA";
+    private const string SolanaUsdtRecipient = "DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL";
+
+    public static IEnumerable<object[]> SolanaRails() =>
+    [
+        [DestinationType.UsdcSolana, SolanaUsdcRecipient, SolanaUsdtRecipient],
+        [DestinationType.UsdtSolana, SolanaUsdtRecipient, SolanaUsdcRecipient],
+    ];
+
+    private static string SolanaUri(DestinationType type, string recipient, string encrypted, string secret)
+    {
+        var rail = DestinationTypes.SolanaTokenRails.Single(r => r.Type == type);
+        return $"solana:{recipient}?spl-token={rail.Mint}&amount=1" +
+               $"&branta_id={Uri.EscapeDataString(encrypted)}&branta_secret={Uri.EscapeDataString(secret)}";
+    }
 
     private static string TransferUri(DestinationType type, string address, string encrypted, string secret)
     {
@@ -63,7 +77,68 @@ public class MultiRailRoundTripTests
         Assert.Equal(VerifyStatus.Unknown, (await _service.VerifyAsync(Deposit)).Status);
     }
 
-    /// <summary>Tron, TON, and Solana still encrypt on AddPaymentAsync. They have no verify URI.</summary>
+    [LivePostTheory]
+    [MemberData(nameof(SolanaRails))]
+    public async Task Staging_SolanaRoundTrip(DestinationType type, string recipient, string swapped)
+    {
+        var added = await _service.AddPaymentAsync(new PaymentBuilder()
+            .AddDestination(recipient, type)
+            .SetTtl(120)
+            .Build());
+
+        var encrypted = added.Payment.Destinations[0].Value;
+        Assert.Equal(type, added.Payment.Destinations[0].Type);
+
+        var match = await _service.VerifyAsync(SolanaUri(type, recipient, encrypted, added.Secret));
+        Assert.Equal(VerifyStatus.Match, match.Status);
+        Assert.Single(match.MatchedDestinations!);
+        Assert.Equal(type, match.MatchedDestinations![0].Type);
+        Assert.Equal(recipient, match.MatchedDestinations[0].Value);
+
+        var tampered = await _service.VerifyAsync(SolanaUri(type, swapped, encrypted, added.Secret));
+        Assert.Equal(VerifyStatus.Tampered, tampered.Status);
+        Assert.DoesNotContain('#', tampered.VerifyUrl);
+
+        Assert.Equal(
+            VerifyStatus.Unknown,
+            (await _service.VerifyAsync(SolanaUri(type, recipient, encrypted, Guid.NewGuid().ToString()))).Status);
+        Assert.Equal(VerifyStatus.Unknown, (await _service.VerifyAsync(recipient)).Status);
+
+        var rail = DestinationTypes.SolanaTokenRails.Single(r => r.Type == type);
+        var noBranta = await _service.VerifyAsync($"solana:{recipient}?spl-token={rail.Mint}&amount=1");
+        Assert.Equal(VerifyStatus.Unknown, noBranta.Status);
+    }
+
+    [LivePostFact]
+    public async Task Staging_SolanaDualTokenPayment_BindsOnlyTheScannedToken()
+    {
+        var added = await _service.AddPaymentAsync(new PaymentBuilder()
+            .AddDestination(SolanaUsdcRecipient, DestinationType.UsdcSolana)
+            .AddDestination(SolanaUsdtRecipient, DestinationType.UsdtSolana)
+            .SetTtl(180)
+            .Build());
+
+        var usdcEncrypted = added.Payment.Destinations.First(d => d.Type == DestinationType.UsdcSolana).Value;
+
+        var usdc = await _service.VerifyAsync(
+            SolanaUri(DestinationType.UsdcSolana, SolanaUsdcRecipient, usdcEncrypted, added.Secret));
+        Assert.Equal(VerifyStatus.Match, usdc.Status);
+        Assert.Single(usdc.MatchedDestinations!);
+        Assert.Equal(DestinationType.UsdcSolana, usdc.MatchedDestinations![0].Type);
+
+        // branta_id only locates the payment. The mint picks the rail.
+        var usdt = await _service.VerifyAsync(
+            SolanaUri(DestinationType.UsdtSolana, SolanaUsdtRecipient, usdcEncrypted, added.Secret));
+        Assert.Equal(VerifyStatus.Match, usdt.Status);
+        Assert.Single(usdt.MatchedDestinations!);
+        Assert.Equal(DestinationType.UsdtSolana, usdt.MatchedDestinations![0].Type);
+
+        var swapped = await _service.VerifyAsync(
+            SolanaUri(DestinationType.UsdcSolana, SolanaUsdtRecipient, usdcEncrypted, added.Secret));
+        Assert.Equal(VerifyStatus.Tampered, swapped.Status);
+    }
+
+    /// <summary>Tron and TON still encrypt on AddPaymentAsync. They have no verify URI.</summary>
     [LivePostTheory]
     [MemberData(nameof(PostOnlyRails))]
     public async Task Staging_PostOnlyRailsEncrypt(DestinationType type, string address)

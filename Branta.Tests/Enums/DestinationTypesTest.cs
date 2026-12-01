@@ -30,16 +30,50 @@ public class DestinationTypesTest
     }
 
     [Fact]
-    public void IsSecretKeyAddress_CoversBitcoinEvmRailsAndPostOnlyTypes()
+    public void SolanaTokenRails_CoverUsdcAndUsdtWithOneTypeEach()
+    {
+        Assert.Equal(2, DestinationTypes.SolanaTokenRails.Count);
+        Assert.Equivalent(
+            new[] { DestinationType.UsdcSolana, DestinationType.UsdtSolana },
+            DestinationTypes.SolanaTokenRails.Select(r => r.Type).ToArray());
+        Assert.Equal(2, DestinationTypes.SolanaTokenRails.Select(r => r.Mint).Distinct().Count());
+    }
+
+    [Fact]
+    public void SolanaTokenType_SelectsByExactMint()
+    {
+        const string usdc = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+        const string usdt = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+        Assert.Equal(DestinationType.UsdcSolana, DestinationTypes.SolanaTokenType(usdc));
+        Assert.Equal(DestinationType.UsdtSolana, DestinationTypes.SolanaTokenType(usdt));
+        // Mints are base58, so they are case-sensitive.
+        Assert.Null(DestinationTypes.SolanaTokenType(usdc.ToLowerInvariant()));
+        Assert.Null(DestinationTypes.SolanaTokenType(usdt.ToUpperInvariant()));
+        Assert.Null(DestinationTypes.SolanaTokenType(""));
+        Assert.Null(DestinationTypes.SolanaTokenType("So11111111111111111111111111111111111111112"));
+    }
+
+    [Fact]
+    public void IsSolanaType_IsOnlyTheTwoSolanaStablecoins()
+    {
+        Assert.True(DestinationTypes.IsSolanaType(DestinationType.UsdcSolana));
+        Assert.True(DestinationTypes.IsSolanaType(DestinationType.UsdtSolana));
+        Assert.False(DestinationTypes.IsSolanaType(DestinationType.BitcoinAddress));
+        Assert.False(DestinationTypes.IsSolanaType(DestinationType.UsdtTron));
+        Assert.False(DestinationTypes.IsSolanaType(DestinationType.UsdcBase));
+    }
+
+    [Fact]
+    public void IsSecretKeyAddress_CoversBitcoinEvmSolanaRailsAndPostOnlyTypes()
     {
         Assert.True(DestinationTypes.IsSecretKeyAddress(DestinationType.BitcoinAddress));
         foreach (var rail in DestinationTypes.EvmTokenRails)
             Assert.True(DestinationTypes.IsSecretKeyAddress(rail.Type), rail.Type.ToString());
-        // Tron, TON, and Solana still encrypt on AddPaymentAsync. They have no verify URI.
+        foreach (var rail in DestinationTypes.SolanaTokenRails)
+            Assert.True(DestinationTypes.IsSecretKeyAddress(rail.Type), rail.Type.ToString());
+        // Tron and TON still encrypt on AddPaymentAsync. They have no verify URI.
         Assert.True(DestinationTypes.IsSecretKeyAddress(DestinationType.UsdtTron));
         Assert.True(DestinationTypes.IsSecretKeyAddress(DestinationType.UsdtTon));
-        Assert.True(DestinationTypes.IsSecretKeyAddress(DestinationType.UsdtSolana));
-        Assert.True(DestinationTypes.IsSecretKeyAddress(DestinationType.UsdcSolana));
         Assert.False(DestinationTypes.IsSecretKeyAddress(DestinationType.Bolt11));
         Assert.False(DestinationTypes.IsSecretKeyAddress(DestinationType.ArkAddress));
         Assert.False(DestinationTypes.IsSecretKeyAddress(DestinationType.SilentPayment));
