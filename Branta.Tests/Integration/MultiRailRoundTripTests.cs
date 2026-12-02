@@ -18,7 +18,6 @@ public class MultiRailRoundTripTests
 
     public static IEnumerable<object[]> PostOnlyRails() =>
     [
-        [DestinationType.UsdtTron, "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"],
         [DestinationType.UsdtTon, "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"],
     ];
 
@@ -30,6 +29,16 @@ public class MultiRailRoundTripTests
         [DestinationType.UsdcSolana, SolanaUsdcRecipient, SolanaUsdtRecipient],
         [DestinationType.UsdtSolana, SolanaUsdtRecipient, SolanaUsdcRecipient],
     ];
+
+    private const string TronUsdtRecipient = "TBXSw8fM4jpQkGc6zZjsVABFpVN7UvXPdV";
+    private const string TronSwappedRecipient = "TD5gsCwxykWsLN9aPrq2TAfNjByuZKYp4E";
+
+    private static string TronUri(DestinationType type, string recipient, string encrypted, string secret)
+    {
+        var rail = DestinationTypes.TronTokenRails.Single(r => r.Type == type);
+        return $"tron:{recipient}?token={rail.Contract}" +
+               $"&branta_id={Uri.EscapeDataString(encrypted)}&branta_secret={Uri.EscapeDataString(secret)}";
+    }
 
     private static string SolanaUri(DestinationType type, string recipient, string encrypted, string secret)
     {
@@ -138,7 +147,39 @@ public class MultiRailRoundTripTests
         Assert.Equal(VerifyStatus.Tampered, swapped.Status);
     }
 
-    /// <summary>Tron and TON still encrypt on AddPaymentAsync. They have no verify URI.</summary>
+    [LivePostFact]
+    public async Task Staging_TronRoundTrip()
+    {
+        const DestinationType type = DestinationType.UsdtTron;
+        var added = await _service.AddPaymentAsync(new PaymentBuilder()
+            .AddDestination(TronUsdtRecipient, type)
+            .SetTtl(120)
+            .Build());
+
+        var encrypted = added.Payment.Destinations[0].Value;
+        Assert.Equal(type, added.Payment.Destinations[0].Type);
+
+        var match = await _service.VerifyAsync(TronUri(type, TronUsdtRecipient, encrypted, added.Secret));
+        Assert.Equal(VerifyStatus.Match, match.Status);
+        Assert.Single(match.MatchedDestinations!);
+        Assert.Equal(type, match.MatchedDestinations![0].Type);
+        Assert.Equal(TronUsdtRecipient, match.MatchedDestinations[0].Value);
+
+        var tampered = await _service.VerifyAsync(TronUri(type, TronSwappedRecipient, encrypted, added.Secret));
+        Assert.Equal(VerifyStatus.Tampered, tampered.Status);
+        Assert.DoesNotContain('#', tampered.VerifyUrl);
+
+        Assert.Equal(
+            VerifyStatus.Unknown,
+            (await _service.VerifyAsync(TronUri(type, TronUsdtRecipient, encrypted, Guid.NewGuid().ToString()))).Status);
+        Assert.Equal(VerifyStatus.Unknown, (await _service.VerifyAsync(TronUsdtRecipient)).Status);
+
+        var rail = DestinationTypes.TronTokenRails.Single(r => r.Type == type);
+        var noBranta = await _service.VerifyAsync($"tron:{TronUsdtRecipient}?token={rail.Contract}");
+        Assert.Equal(VerifyStatus.Unknown, noBranta.Status);
+    }
+
+    /// <summary>TON still encrypts on AddPaymentAsync. It has no verify URI.</summary>
     [LivePostTheory]
     [MemberData(nameof(PostOnlyRails))]
     public async Task Staging_PostOnlyRailsEncrypt(DestinationType type, string address)

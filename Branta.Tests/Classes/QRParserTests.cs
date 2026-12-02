@@ -350,6 +350,103 @@ public class QRParserTests
         Assert.Equal(DestinationType.UsdtSolana, result.DestinationType);
     }
 
+    private const string TronRecipient = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb";
+    private const string TronUsdtContract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+
+    public static IEnumerable<object[]> TronRails() =>
+        DestinationTypes.TronTokenRails.Select(r => new object[] { r.Type });
+
+    [Theory]
+    [MemberData(nameof(TronRails))]
+    public void QRParser_Tron_EveryRailBindsTheRecipientAndOneType(DestinationType type)
+    {
+        var rail = DestinationTypes.TronTokenRails.Single(r => r.Type == type);
+        var result = new QRParser(
+            $"tron:{TronRecipient}?token={rail.Contract}&amount=50.0&branta_id=abc%2Bdef%3D&branta_secret=sec");
+
+        Assert.Equal(TronRecipient, result.Destination);
+        Assert.Single(result.Destinations);
+        Assert.Equal(type, result.DestinationType);
+        Assert.True(result.Destinations[0].SecretKey);
+        Assert.Equal([type], result.ExpectedSecretKeyTypes);
+        Assert.Equal("abc+def=", result.OnChainEncryptionText);
+        Assert.Equal("sec", result.OnChainEncryptionSecret);
+    }
+
+    [Fact]
+    public void QRParser_Tron_KeepsRecipientCase_FirstRepeatedKeyWins_FragmentNotRead()
+    {
+        var result = new QRParser(
+            $"TRON:{TronRecipient}?TOKEN={TronUsdtContract}&token={TronRecipient}&Branta_Id=id&BRANTA_SECRET=sec&branta_id=other#token={TronRecipient}");
+
+        Assert.Equal(TronRecipient, result.Destination);
+        Assert.Equal(DestinationType.UsdtTron, result.DestinationType);
+        Assert.Equal("id", result.OnChainEncryptionText);
+        Assert.Equal("sec", result.OnChainEncryptionSecret);
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("999999")]
+    public void QRParser_Tron_AmountIsNotPartOfTheBinding(string amount)
+    {
+        var result = new QRParser(
+            $"tron:{TronRecipient}?token={TronUsdtContract}&amount={amount}&branta_id=abc&branta_secret=1234");
+
+        Assert.Equal(TronRecipient, result.Destination);
+        Assert.Single(result.Destinations);
+        Assert.Equal([DestinationType.UsdtTron], result.ExpectedSecretKeyTypes);
+    }
+
+    public static IEnumerable<object[]> UnbindableTronForms()
+    {
+        var tail = "branta_id=abc&branta_secret=1234";
+        string[] forms =
+        [
+            // No token: native TRX.
+            $"tron:{TronRecipient}?amount=50.0&{tail}",
+            $"tron:{TronRecipient}?token=&{tail}",
+            // The contract is not listed, and contracts are case-sensitive.
+            $"tron:{TronRecipient}?token={TronRecipient}&{tail}",
+            $"tron:{TronRecipient}?token={TronUsdtContract.ToLowerInvariant()}&{tail}",
+            $"tron:{TronRecipient}?token={TronUsdtContract.ToUpperInvariant()}&{tail}",
+            // URL recipient.
+            $"tron:https://example.com/pay?token={TronUsdtContract}&{tail}",
+            // Recipient is empty, short, long, missing its first char, or not a T address.
+            $"tron:?token={TronUsdtContract}&{tail}",
+            $"tron:short?token={TronUsdtContract}&{tail}",
+            $"tron:{TronRecipient[1..]}?token={TronUsdtContract}&{tail}",
+            $"tron:{TronRecipient}1?token={TronUsdtContract}&{tail}",
+            $"tron:B{TronRecipient[1..]}?token={TronUsdtContract}&{tail}",
+            $"tron:t{TronRecipient[1..]}?token={TronUsdtContract}&{tail}",
+            $"tron:{TronRecipient[..^1]}0?token={TronUsdtContract}&{tail}",
+            $"tron:{TronRecipient[..^1]}O?token={TronUsdtContract}&{tail}",
+            $"tron:{TronRecipient[..^1]}I?token={TronUsdtContract}&{tail}",
+            $"tron:{TronRecipient[..^1]}l?token={TronUsdtContract}&{tail}",
+            // Path is taken raw: no slash stripping, no percent-decoding.
+            $"tron:/{TronRecipient}?token={TronUsdtContract}&{tail}",
+            $"tron://{TronRecipient}?token={TronUsdtContract}&{tail}",
+            $"tron:%54{TronRecipient[1..]}?token={TronUsdtContract}&{tail}",
+            $"tron:{TronRecipient}/?token={TronUsdtContract}&{tail}",
+            // The "?" is inside the fragment, so there is no query.
+            $"tron:{TronRecipient}#x?token={TronUsdtContract}&{tail}",
+        ];
+        return forms.Select(f => new object[] { f });
+    }
+
+    [Theory]
+    [MemberData(nameof(UnbindableTronForms))]
+    public void QRParser_Tron_UnbindableFormsDoNotBind(string qr)
+    {
+        var result = new QRParser(qr);
+
+        Assert.Null(result.DestinationType);
+        Assert.Null(result.ExpectedSecretKeyTypes);
+        Assert.Null(result.OnChainEncryptionText);
+        Assert.Null(result.OnChainEncryptionSecret);
+        Assert.False(result.Destinations[0].SecretKey);
+    }
+
     [Fact]
     public void QRParser_UnparseableOrNonAsciiInput_IsAnUntypedDestination()
     {
@@ -360,6 +457,10 @@ public class QRParserTests
         var badSolana = new QRParser("solana://[bad/transfer");
         Assert.Equal("solana://[bad/transfer", badSolana.Destination);
         Assert.Null(badSolana.DestinationType);
+
+        var badTron = new QRParser("tron://[bad/transfer");
+        Assert.Equal("tron://[bad/transfer", badTron.Destination);
+        Assert.Null(badTron.DestinationType);
 
         foreach (var text in new[] { "ethereum:é@8453/transfer?address=é", "ethereum:0xé@é/transfer#é?é", "ethereum:\U0001F600@\U0001F600/transfer" })
             Assert.Null(new QRParser(text).DestinationType);

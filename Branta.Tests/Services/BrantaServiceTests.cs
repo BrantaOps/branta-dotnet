@@ -1022,6 +1022,148 @@ public class BrantaServiceTests
         ExpectNoLookup();
     }
 
+    private const string TronUsdtContract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+    private const string TronSwappedRecipient = "TBXSw8fM4jpQkGc6zZjsVABFpVN7UvXPdV";
+
+    /// <summary>Tron transfer URI with the branta params. A null contract omits <c>token</c>.</summary>
+    private static string TronUri(string recipient, string? contract, string encrypted, string secret = Secret, string extra = "") =>
+        $"tron:{recipient}?{(contract == null ? "" : $"token={contract}&")}{extra}" +
+        $"branta_id={Uri.EscapeDataString(encrypted)}&branta_secret={Uri.EscapeDataString(secret)}";
+
+    [Fact]
+    public async Task Verify_Tron_MatchesAndSetsMatchedDestinations()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtTron, UsdtTronAddress));
+
+        var result = await _service.VerifyAsync(TronUri(UsdtTronAddress, TronUsdtContract, encrypted[0]));
+
+        _clientMock.Verify(c => c.GetPaymentsAsync(encrypted[0], It.IsAny<BrantaApiOptions?>(), It.IsAny<CancellationToken>()), Times.Once);
+        ExpectMatch(result);
+        Assert.Single(result.MatchedDestinations!);
+        Assert.Equal(DestinationType.UsdtTron, result.MatchedDestinations![0].Type);
+        Assert.Equal(UsdtTronAddress, result.MatchedDestinations[0].Value);
+        Assert.False(result.MatchedDestinations[0].IsEncrypted);
+        Assert.Contains("#k-zk-0=", result.VerifyUrl);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("&amount=1")]
+    [InlineData("&amount=999999")]
+    public async Task Verify_Tron_AmountIsNotBound(string amount)
+    {
+        var encrypted = ServePayment((DestinationType.UsdtTron, UsdtTronAddress));
+
+        ExpectMatch(await _service.VerifyAsync(TronUri(UsdtTronAddress, TronUsdtContract, encrypted[0]) + amount));
+    }
+
+    [Fact]
+    public async Task Verify_Tron_SwappedRecipientIsTampered()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtTron, UsdtTronAddress));
+
+        var result = await _service.VerifyAsync(TronUri(TronSwappedRecipient, TronUsdtContract, encrypted[0]));
+
+        ExpectTampered(result);
+        Assert.Null(result.MatchedDestinations);
+        Assert.DoesNotContain('#', result.VerifyUrl);
+    }
+
+    [Fact]
+    public async Task Verify_Tron_RecipientDifferingOnlyByCase_IsTampered()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtTron, UsdtTronAddress));
+
+        ExpectTampered(await _service.VerifyAsync(TronUri(UsdtTronAddress.Replace('y', 'Y'), TronUsdtContract, encrypted[0])));
+    }
+
+    [Fact]
+    public async Task Verify_Tron_MultiRailPayment_DecryptsOnlyTheTronRail()
+    {
+        var encrypted = ServePayment(
+            (DestinationType.BitcoinAddress, BitcoinAddress),
+            (DestinationType.UsdtTron, UsdtTronAddress));
+
+        var result = await _service.VerifyAsync(TronUri(UsdtTronAddress, TronUsdtContract, encrypted[1]));
+
+        ExpectMatch(result);
+        Assert.True(result.Payments![0].Destinations[0].IsEncrypted);
+        Assert.False(result.Payments[0].Destinations[1].IsEncrypted);
+        Assert.Single(result.MatchedDestinations!);
+        Assert.Equal(DestinationType.UsdtTron, result.MatchedDestinations![0].Type);
+    }
+
+    [Fact]
+    public async Task Verify_Tron_SchemeAndKeysAreCaseInsensitive()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtTron, UsdtTronAddress));
+        var qr = $"TRON:{UsdtTronAddress}?TOKEN={TronUsdtContract}" +
+                 $"&Branta_Id={Uri.EscapeDataString(encrypted[0])}&BRANTA_SECRET={Secret}";
+
+        ExpectMatch(await _service.VerifyAsync(qr));
+    }
+
+    public static IEnumerable<object[]> UnbindableTronForms()
+    {
+        var tail = $"branta_id=abc&branta_secret={Secret}";
+        string[] forms =
+        [
+            // No token: native TRX.
+            $"tron:{UsdtTronAddress}?amount=1&{tail}",
+            // Unlisted and lowercased contracts.
+            $"tron:{UsdtTronAddress}?token={UsdtTronAddress}&{tail}",
+            $"tron:{UsdtTronAddress}?token={TronUsdtContract.ToLowerInvariant()}&{tail}",
+            // URL recipient, a non-Tron recipient, short, empty, wrong first char, missing first char.
+            $"tron:https://example.com/pay?token={TronUsdtContract}&{tail}",
+            $"tron:not-a-tron-address?token={TronUsdtContract}&{tail}",
+            $"tron:0x1111111111111111111111111111111111111111?token={TronUsdtContract}&{tail}",
+            $"tron:short?token={TronUsdtContract}&{tail}",
+            $"tron:?token={TronUsdtContract}&{tail}",
+            $"tron:B{UsdtTronAddress[1..]}?token={TronUsdtContract}&{tail}",
+            $"tron:{UsdtTronAddress[1..]}?token={TronUsdtContract}&{tail}",
+            // Slash forms and percent-encoded recipient.
+            $"tron:/{UsdtTronAddress}?token={TronUsdtContract}&{tail}",
+            $"tron://{UsdtTronAddress}?token={TronUsdtContract}&{tail}",
+            $"tron:%54{UsdtTronAddress[1..]}?token={TronUsdtContract}&{tail}",
+            $"tron:{UsdtTronAddress}/?token={TronUsdtContract}&{tail}",
+            // The "?" is inside the fragment, so there is no query.
+            $"tron:{UsdtTronAddress}#x?token={TronUsdtContract}&{tail}",
+            // Not parseable as a URI.
+            "tron://[bad/transfer",
+        ];
+        return forms.Select(f => new object[] { f });
+    }
+
+    [Theory]
+    [MemberData(nameof(UnbindableTronForms))]
+    public async Task Verify_UnbindableTronForms_AreUnknownWithoutLookup(string qr)
+    {
+        var result = await _service.VerifyAsync(qr);
+
+        ExpectUnknown(result);
+        Assert.DoesNotContain('#', result.VerifyUrl);
+        ExpectNoLookup();
+        _aesEncryptionMock.Verify(e => e.Decrypt(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Verify_Tron_WithoutBrantaParams_IsUnknownWithoutLookup()
+    {
+        var result = await _service.VerifyAsync($"tron:{UsdtTronAddress}?token={TronUsdtContract}&amount=1");
+
+        ExpectUnknown(result);
+        Assert.DoesNotContain('#', result.VerifyUrl);
+        ExpectNoLookup();
+    }
+
+    [Fact]
+    public async Task Verify_BareTronAddresses_AreUnknownWithoutLookup()
+    {
+        ExpectUnknown(await _service.VerifyAsync(UsdtTronAddress));
+        ExpectUnknown(await _service.VerifyAsync(TronSwappedRecipient));
+        ExpectNoLookup();
+    }
+
     [Theory]
     [InlineData("pol", UsdtPolygonAddress)]
     [InlineData("eth", UsdtEthereumAddress)]
