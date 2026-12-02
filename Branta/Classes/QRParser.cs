@@ -28,7 +28,7 @@ internal class QRParser
     /// <summary>
     /// Destination types this scan may decrypt. An ERC-681 scan sets exactly one type, from its chain id
     /// and token contract. A Solana Pay scan sets exactly one type, from its <c>spl-token</c> mint.
-    /// A bitcoin scan sets <c>BitcoinAddress</c>.
+    /// A <c>tron:</c> scan sets exactly one type, from its <c>token</c> contract. A bitcoin scan sets <c>BitcoinAddress</c>.
     /// </summary>
     public IReadOnlyList<DestinationKind>? ExpectedSecretKeyTypes { get; private set; }
 
@@ -39,9 +39,10 @@ internal class QRParser
         var text = NormalizeQrText(qrText);
 
         var isErc681 = text.StartsWith("ethereum:", StringComparison.OrdinalIgnoreCase);
-        if (isErc681 || text.StartsWith("solana:", StringComparison.OrdinalIgnoreCase))
+        var isTron = text.StartsWith("tron:", StringComparison.OrdinalIgnoreCase);
+        if (isErc681 || isTron || text.StartsWith("solana:", StringComparison.OrdinalIgnoreCase))
         {
-            var transfer = isErc681 ? ParseErc681(text) : ParseSolanaPay(text);
+            var transfer = isErc681 ? ParseErc681(text) : isTron ? ParseTron(text) : ParseSolanaPay(text);
             if (transfer == null)
             {
                 // Not a supported token transfer. Reads no branta params and cannot verify.
@@ -214,9 +215,11 @@ internal class QRParser
         return (type.Value, address);
     }
 
+    private static bool IsBase58(IEnumerable<char> value) =>
+        value.All(c => char.IsAsciiLetterOrDigit(c) && c is not ('0' or 'O' or 'I' or 'l'));
+
     private static bool IsSolanaAddress(string value) =>
-        value.Length is >= 32 and <= 44
-        && value.All(c => char.IsAsciiLetterOrDigit(c) && c is not ('0' or 'O' or 'I' or 'l'));
+        value.Length is >= 32 and <= 44 && IsBase58(value);
 
     /// <summary>
     /// Solana Pay transfer <c>solana:&lt;recipient&gt;?spl-token=&lt;mint&gt;</c>. The mint selects one destination type.
@@ -235,6 +238,32 @@ internal class QRParser
         var query = ParseQueryString(ExtractQuery(text));
         if (!query.TryGetValue("spl-token", out var mint)) return null;
         var type = DestinationTypes.SolanaTokenType(mint);
+        if (type == null) return null;
+        return (type.Value, recipient);
+    }
+
+    private static bool IsTronAddress(string value) =>
+        value.Length == 34
+        && value[0] == 'T'
+        && IsBase58(value.Skip(1));
+
+    /// <summary>
+    /// Tron transfer <c>tron:&lt;recipient&gt;?token=&lt;contract&gt;</c>. The <c>token</c> contract selects one destination type.
+    /// The recipient is the raw text up to the first <c>?</c> or <c>#</c>: a 34-character base58 address that starts with
+    /// <c>T</c>, case-sensitive. No slash stripping and no percent-decoding. <c>amount</c> is not bound.
+    /// Returns null for anything else: a missing or unlisted contract (native TRX), a URL recipient,
+    /// or a recipient that is not a Tron address.
+    /// </summary>
+    private static (DestinationKind Type, string Address)? ParseTron(string text)
+    {
+        var after = text[(text.IndexOf(':') + 1)..];
+        var end = after.IndexOfAny(['?', '#']);
+        var recipient = end < 0 ? after : after[..end];
+        if (!IsTronAddress(recipient)) return null;
+
+        var query = ParseQueryString(ExtractQuery(text));
+        if (!query.TryGetValue("token", out var contract)) return null;
+        var type = DestinationTypes.TronTokenType(contract);
         if (type == null) return null;
         return (type.Value, recipient);
     }

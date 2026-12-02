@@ -329,4 +329,38 @@ public class StagingExampleQRCodeTests
         var result = await _service.VerifyAsync("H7yyW3Sf7DMRwpovc3DaAsJrkrZ7qxthwdxi45V1EgvA");
         Assert.Equal(VerifyStatus.Unknown, result.Status);
     }
+
+    // Staging Tron examples from the docs. They expire 2027-12-02 and need regenerating then.
+    public static IEnumerable<object[]> TronMatches() => new[]
+    {
+        $"tron:TBXSw8fM4jpQkGc6zZjsVABFpVN7UvXPdV?token=TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&branta_id=wXFtIbtQ2Ld8ZMi4kJjdvju3HQboo%2FqvtYRHXobJPWtpb6XcqSftSezRaostYsNMvcv8U0Bw5MWMS4T9F1o%3D&branta_secret=d655f3dd-05d3-42b4-ae2f-51d550b86272",
+        $"tron:TBXSw8fM4jpQkGc6zZjsVABFpVN7UvXPdV?token=TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&amount=1&branta_id=wXFtIbtQ2Ld8ZMi4kJjdvju3HQboo%2FqvtYRHXobJPWtpb6XcqSftSezRaostYsNMvcv8U0Bw5MWMS4T9F1o%3D&branta_secret=d655f3dd-05d3-42b4-ae2f-51d550b86272",
+    }.Select(qr => new object[] { qr });
+
+    [LiveTheory]
+    [MemberData(nameof(TronMatches))]
+    public async Task Tron_ReturnsMatch(string qr)
+    {
+        var result = await _service.VerifyAsync(qr);
+        Assert.Equal(VerifyStatus.Match, result.Status);
+        Assert.Equal(DestinationType.UsdtTron, Assert.Single(result.MatchedDestinations!).Type);
+    }
+
+    [LiveFact]
+    public async Task Tron_SwappedRecipient_ReturnsTampered()
+    {
+        var result = await _service.VerifyAsync("tron:TD5gsCwxykWsLN9aPrq2TAfNjByuZKYp4E?token=TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t&branta_id=wXFtIbtQ2Ld8ZMi4kJjdvju3HQboo%2FqvtYRHXobJPWtpb6XcqSftSezRaostYsNMvcv8U0Bw5MWMS4T9F1o%3D&branta_secret=d655f3dd-05d3-42b4-ae2f-51d550b86272");
+        Assert.Equal(VerifyStatus.Tampered, result.Status);
+        Assert.Null(result.MatchedDestinations);
+    }
+
+    [LiveTheory]
+    [InlineData("tron:TBXSw8fM4jpQkGc6zZjsVABFpVN7UvXPdV?token=TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t")]
+    [InlineData("tron:TBXSw8fM4jpQkGc6zZjsVABFpVN7UvXPdV?branta_id=wXFtIbtQ2Ld8ZMi4kJjdvju3HQboo%2FqvtYRHXobJPWtpb6XcqSftSezRaostYsNMvcv8U0Bw5MWMS4T9F1o%3D&branta_secret=d655f3dd-05d3-42b4-ae2f-51d550b86272")]
+    [InlineData("TBXSw8fM4jpQkGc6zZjsVABFpVN7UvXPdV")]
+    public async Task Tron_WithoutBrantaParamsOrToken_ReturnsUnknown(string qr)
+    {
+        var result = await _service.VerifyAsync(qr);
+        Assert.Equal(VerifyStatus.Unknown, result.Status);
+    }
 }

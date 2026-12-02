@@ -45,6 +45,7 @@ public class PublicApiTests
         Assert.DoesNotContain("DestinationTypes", exported);
         Assert.DoesNotContain("EvmTokenRail", exported);
         Assert.DoesNotContain("SolanaTokenRail", exported);
+        Assert.DoesNotContain("TronTokenRail", exported);
         Assert.DoesNotContain("BrantaClient", exported);
         Assert.DoesNotContain("QRParser", exported);
         Assert.DoesNotContain("AesEncryption", exported);
@@ -96,6 +97,9 @@ public class PublicApiTests
         Assert.Null(type.GetField("SolanaTokenRails", BindingFlags.Public | BindingFlags.Static));
         Assert.Null(type.GetMethod("SolanaTokenType", BindingFlags.Public | BindingFlags.Static));
         Assert.Null(type.GetMethod("IsSolanaType", BindingFlags.Public | BindingFlags.Static));
+        Assert.Null(type.GetField("TronTokenRails", BindingFlags.Public | BindingFlags.Static));
+        Assert.Null(type.GetMethod("TronTokenType", BindingFlags.Public | BindingFlags.Static));
+        Assert.Null(type.GetMethod("IsTronType", BindingFlags.Public | BindingFlags.Static));
         Assert.Null(type.GetMethod("IsSecretKeyAddress", BindingFlags.Public | BindingFlags.Static));
     }
 

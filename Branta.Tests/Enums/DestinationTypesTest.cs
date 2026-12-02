@@ -64,15 +64,47 @@ public class DestinationTypesTest
     }
 
     [Fact]
-    public void IsSecretKeyAddress_CoversBitcoinEvmSolanaRailsAndPostOnlyTypes()
+    public void TronTokenRails_CoverUsdtWithOneType()
+    {
+        Assert.Single(DestinationTypes.TronTokenRails);
+        Assert.Equal(DestinationType.UsdtTron, DestinationTypes.TronTokenRails[0].Type);
+        Assert.Equal("TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", DestinationTypes.TronTokenRails[0].Contract);
+    }
+
+    [Fact]
+    public void TronTokenType_SelectsByExactContract()
+    {
+        const string usdt = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+        Assert.Equal(DestinationType.UsdtTron, DestinationTypes.TronTokenType(usdt));
+        // Contracts are base58, so they are case-sensitive.
+        Assert.Null(DestinationTypes.TronTokenType(usdt.ToLowerInvariant()));
+        Assert.Null(DestinationTypes.TronTokenType(usdt.ToUpperInvariant()));
+        Assert.Null(DestinationTypes.TronTokenType(""));
+        Assert.Null(DestinationTypes.TronTokenType("T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"));
+    }
+
+    [Fact]
+    public void IsTronType_IsOnlyUsdtTron()
+    {
+        Assert.True(DestinationTypes.IsTronType(DestinationType.UsdtTron));
+        Assert.False(DestinationTypes.IsTronType(DestinationType.UsdtSolana));
+        Assert.False(DestinationTypes.IsTronType(DestinationType.UsdtTon));
+        Assert.False(DestinationTypes.IsTronType(DestinationType.BitcoinAddress));
+        Assert.False(DestinationTypes.IsTronType(DestinationType.UsdtEthereum));
+    }
+
+    [Fact]
+    public void IsSecretKeyAddress_CoversBitcoinEvmSolanaTronRailsAndPostOnlyTypes()
     {
         Assert.True(DestinationTypes.IsSecretKeyAddress(DestinationType.BitcoinAddress));
         foreach (var rail in DestinationTypes.EvmTokenRails)
             Assert.True(DestinationTypes.IsSecretKeyAddress(rail.Type), rail.Type.ToString());
         foreach (var rail in DestinationTypes.SolanaTokenRails)
             Assert.True(DestinationTypes.IsSecretKeyAddress(rail.Type), rail.Type.ToString());
-        // Tron and TON still encrypt on AddPaymentAsync. They have no verify URI.
+        foreach (var rail in DestinationTypes.TronTokenRails)
+            Assert.True(DestinationTypes.IsSecretKeyAddress(rail.Type), rail.Type.ToString());
         Assert.True(DestinationTypes.IsSecretKeyAddress(DestinationType.UsdtTron));
+        // TON still encrypts on AddPaymentAsync. It has no verify URI.
         Assert.True(DestinationTypes.IsSecretKeyAddress(DestinationType.UsdtTon));
         Assert.False(DestinationTypes.IsSecretKeyAddress(DestinationType.Bolt11));
         Assert.False(DestinationTypes.IsSecretKeyAddress(DestinationType.ArkAddress));
