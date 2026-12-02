@@ -215,9 +215,11 @@ internal class QRParser
         return (type.Value, address);
     }
 
+    private static bool IsBase58(IEnumerable<char> value) =>
+        value.All(c => char.IsAsciiLetterOrDigit(c) && c is not ('0' or 'O' or 'I' or 'l'));
+
     private static bool IsSolanaAddress(string value) =>
-        value.Length is >= 32 and <= 44
-        && value.All(c => char.IsAsciiLetterOrDigit(c) && c is not ('0' or 'O' or 'I' or 'l'));
+        value.Length is >= 32 and <= 44 && IsBase58(value);
 
     /// <summary>
     /// Solana Pay transfer <c>solana:&lt;recipient&gt;?spl-token=&lt;mint&gt;</c>. The mint selects one destination type.
@@ -243,7 +245,7 @@ internal class QRParser
     private static bool IsTronAddress(string value) =>
         value.Length == 34
         && value[0] == 'T'
-        && value.Skip(1).All(c => char.IsAsciiLetterOrDigit(c) && c is not ('0' or 'O' or 'I' or 'l'));
+        && IsBase58(value.Skip(1));
 
     /// <summary>
     /// Tron transfer <c>tron:&lt;recipient&gt;?token=&lt;contract&gt;</c>. The <c>token</c> contract selects one destination type.
