@@ -7,7 +7,7 @@
     <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
     <Title>Branta SDK</Title>
     <Description>.NET SDK for Branta: verify a payment destination or register one.</Description>
-    <AssemblyVersion>4.5.0</AssemblyVersion>
+    <AssemblyVersion>4.6.0</AssemblyVersion>
     <Version>$(AssemblyVersion)</Version>
     <PackageLicenseFile>License.txt</PackageLicenseFile>
     <PackageReadmeFile>README.md</PackageReadmeFile>
