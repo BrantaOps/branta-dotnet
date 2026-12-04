@@ -4,7 +4,7 @@
 
 ## Behavior contract
 
-What `verify` returns and how ERC-681, Solana Pay, and `tron:` URIs are parsed: [Status rules](https://developer.branta.pro/setup/send/status-rules). Which rails encrypt with what key: [Encryption](https://developer.branta.pro/setup/receive/encryption). Send handling is on [Send](https://developer.branta.pro/setup/send), and the type list on [Destination types](https://developer.branta.pro/destination-types). Do not restate them here. Change the docs first, then the SDK.
+What `verify` returns and how ERC-681, Solana Pay, `tron:`, and `ton://transfer` URIs are parsed: [Status rules](https://developer.branta.pro/setup/send/status-rules). Which rails encrypt with what key: [Encryption](https://developer.branta.pro/setup/receive/encryption). Send handling is on [Send](https://developer.branta.pro/setup/send), and the type list on [Destination types](https://developer.branta.pro/destination-types). Do not restate them here. Change the docs first, then the SDK.
 
 Invariants that break silently. Check them before you change `verify` or `addPayment`:
 
@@ -20,7 +20,7 @@ Invariants that break silently. Check them before you change `verify` or `addPay
 
 - The contract's names are `VerifyAsync`, `AddPaymentAsync`, `VerifyStatus` (`Match`, `Unknown`, `Tampered`, `Incomplete`), `MatchedDestinations[].Type`, and `VerifyUrl`.
 - A logo-domain mismatch throws `BrantaPaymentException`.
-- `DestinationType` is only what `AddPaymentAsync` accepts. It also includes `usdt_ton`. It can be posted but no URI verifies it, and it is not on the public Destination types page. There is no `usdc_ton`.
+- `DestinationType` is only what `AddPaymentAsync` accepts. There is no `usdc_ton`. It waits on a named TON USDC jetton master.
 - `HmacSecret` signs `POST /v2/payments` for platforms with Require HMAC on. It is not obsolete. For parent platforms, a shared `ApiKey` plus `SetBrand` replaces the deprecated per-client HMAC flow.
 - `SetBrand(name, logoUrl, logoLightUrl)` and `Payment.Brand` are the brand API. The wire field is `brand`. `SetChildPlatform` and `Payment.ChildPlatform` stay only as `[Obsolete]` aliases (`SetChildPlatform` delegates to `SetBrand`). Never send `child_platform`. Responses accept `brand` or `child_platform`, and `brand` wins. Internal code reads only `Brand`.
 - Default HTTP timeout is 30s.
@@ -37,7 +37,7 @@ Public API lives in `namespace Branta` (plus the DI extension under `Microsoft.E
 - `PaymentBuilder`, `Payment`, `Destination`, `Platform`, `VerifyResult` / `VerifyStatus` (including `MatchedDestinations` on Match), `AddPaymentResult`.
 - `BrantaApiOptions`, `BrantaEnvironment`, `DestinationType`, `BrantaPaymentException`.
 
-Do **not** make public: `BrantaClient`, `QRParser`, AES helpers, `DestinationTypes` (the rail tables `EvmTokenRails` / `EvmTokenType` / `SolanaTokenRails` / `SolanaTokenType` / `IsSolanaType` / `TronTokenRails` / `TronTokenType` / `IsTronType` / `IsSecretKeyAddress`), `IncompleteError`, or `TamperedError`. Prefer `internal`. `PublicApiTests` locks the exported surface with reflection.
+Do **not** make public: `BrantaClient`, `QRParser`, AES helpers, `DestinationTypes` (the rail tables `EvmTokenRails` / `EvmTokenType` / `SolanaTokenRails` / `SolanaTokenType` / `IsSolanaType` / `TronTokenRails` / `TronTokenType` / `IsTronType` / `TonTokenRails` / `TonTokenType` / `IsTonType` / `IsSecretKeyAddress`), `IncompleteError`, or `TamperedError`. Prefer `internal`. `PublicApiTests` locks the exported surface with reflection.
 
 `ConfigureBrantaServices(BrantaApiOptions)` is the DI entry point.
 

@@ -1164,6 +1164,161 @@ public class BrantaServiceTests
         ExpectNoLookup();
     }
 
+    private const string TonUsdtMaster = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs";
+    private const string TonSwappedRecipient = "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K";
+
+    /// <summary>TON transfer URI with the branta params. A null master omits <c>jetton</c>.</summary>
+    private static string TonUri(string recipient, string? master, string encrypted, string secret = Secret, string extra = "") =>
+        $"ton://transfer/{recipient}?{(master == null ? "" : $"jetton={master}&")}{extra}" +
+        $"branta_id={Uri.EscapeDataString(encrypted)}&branta_secret={Uri.EscapeDataString(secret)}";
+
+    [Fact]
+    public async Task Verify_Ton_MatchesAndSetsMatchedDestinations()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtTon, UsdtTonAddress));
+
+        var result = await _service.VerifyAsync(TonUri(UsdtTonAddress, TonUsdtMaster, encrypted[0]));
+
+        _clientMock.Verify(c => c.GetPaymentsAsync(encrypted[0], It.IsAny<BrantaApiOptions?>(), It.IsAny<CancellationToken>()), Times.Once);
+        ExpectMatch(result);
+        Assert.Single(result.MatchedDestinations!);
+        Assert.Equal(DestinationType.UsdtTon, result.MatchedDestinations![0].Type);
+        Assert.Equal(UsdtTonAddress, result.MatchedDestinations[0].Value);
+        Assert.False(result.MatchedDestinations[0].IsEncrypted);
+        Assert.Contains("#k-zk-0=", result.VerifyUrl);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("&amount=1")]
+    [InlineData("&amount=999999")]
+    [InlineData("&text=hello")]
+    [InlineData("&exp=1900000000")]
+    public async Task Verify_Ton_AmountTextAndExpAreNotBound(string extra)
+    {
+        var encrypted = ServePayment((DestinationType.UsdtTon, UsdtTonAddress));
+
+        ExpectMatch(await _service.VerifyAsync(TonUri(UsdtTonAddress, TonUsdtMaster, encrypted[0]) + extra));
+    }
+
+    [Fact]
+    public async Task Verify_Ton_SwappedRecipientIsTampered()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtTon, UsdtTonAddress));
+
+        var result = await _service.VerifyAsync(TonUri(TonSwappedRecipient, TonUsdtMaster, encrypted[0]));
+
+        ExpectTampered(result);
+        Assert.Null(result.MatchedDestinations);
+        Assert.DoesNotContain('#', result.VerifyUrl);
+    }
+
+    [Fact]
+    public async Task Verify_Ton_RecipientDifferingOnlyByCase_IsTampered()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtTon, UsdtTonAddress));
+
+        ExpectTampered(await _service.VerifyAsync(TonUri(UsdtTonAddress.Replace('Q', 'q'), TonUsdtMaster, encrypted[0])));
+    }
+
+    [Fact]
+    public async Task Verify_Ton_OtherFormOfTheSameWallet_IsTampered()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtTon, UsdtTonAddress));
+
+        // Same 46 trailing characters, non-bounceable prefix. The scan binds the exact string.
+        ExpectTampered(await _service.VerifyAsync(TonUri($"UQ{UsdtTonAddress[2..]}", TonUsdtMaster, encrypted[0])));
+    }
+
+    [Fact]
+    public async Task Verify_Ton_MultiRailPayment_DecryptsOnlyTheTonRail()
+    {
+        var encrypted = ServePayment(
+            (DestinationType.BitcoinAddress, BitcoinAddress),
+            (DestinationType.UsdtTon, UsdtTonAddress));
+
+        var result = await _service.VerifyAsync(TonUri(UsdtTonAddress, TonUsdtMaster, encrypted[1]));
+
+        ExpectMatch(result);
+        Assert.True(result.Payments![0].Destinations[0].IsEncrypted);
+        Assert.False(result.Payments[0].Destinations[1].IsEncrypted);
+        Assert.Single(result.MatchedDestinations!);
+        Assert.Equal(DestinationType.UsdtTon, result.MatchedDestinations![0].Type);
+    }
+
+    [Fact]
+    public async Task Verify_Ton_SchemeAndKeysAreCaseInsensitive()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtTon, UsdtTonAddress));
+        var qr = $"TON://transfer/{UsdtTonAddress}?JETTON={TonUsdtMaster}" +
+                 $"&Branta_Id={Uri.EscapeDataString(encrypted[0])}&BRANTA_SECRET={Secret}";
+
+        ExpectMatch(await _service.VerifyAsync(qr));
+    }
+
+    public static IEnumerable<object[]> UnbindableTonForms()
+    {
+        var tail = $"branta_id=abc&branta_secret={Secret}";
+        string[] forms =
+        [
+            // No jetton: native Toncoin.
+            $"ton://transfer/{UsdtTonAddress}?amount=1&{tail}",
+            // Unlisted and lowercased masters.
+            $"ton://transfer/{UsdtTonAddress}?jetton={UsdtTonAddress}&{tail}",
+            $"ton://transfer/{UsdtTonAddress}?jetton={TonUsdtMaster.ToLowerInvariant()}&{tail}",
+            // Recipient is not a TON address, is a Tron address, is short, empty, or a raw address.
+            $"ton://transfer/not-a-ton-address?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer/{UsdtTronAddress}?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer/{UsdtTonAddress[1..]}?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer/{UsdtTonAddress}A?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer/?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer/0:83dfd552e63729b472fcbcc8c45ebcc6691702558b68ec7527e1ba403a0f31a8?jetton={TonUsdtMaster}&{tail}",
+            // Slash forms and wrong host.
+            $"ton://transfer//{UsdtTonAddress}?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer/{UsdtTonAddress}/?jetton={TonUsdtMaster}&{tail}",
+            $"ton://send/{UsdtTonAddress}?jetton={TonUsdtMaster}&{tail}",
+            // Legacy and other shapes.
+            $"ton:{UsdtTonAddress}?jetton={TonUsdtMaster}&{tail}",
+            $"ton:transfer/{UsdtTonAddress}?jetton={TonUsdtMaster}&{tail}",
+            $"ton://{UsdtTonAddress}?jetton={TonUsdtMaster}&{tail}",
+            // The "?" is inside the fragment, so there is no query.
+            $"ton://transfer/{UsdtTonAddress}#x?jetton={TonUsdtMaster}&{tail}",
+            // Not parseable as a URI.
+            "ton://[bad/transfer",
+        ];
+        return forms.Select(f => new object[] { f });
+    }
+
+    [Theory]
+    [MemberData(nameof(UnbindableTonForms))]
+    public async Task Verify_UnbindableTonForms_AreUnknownWithoutLookup(string qr)
+    {
+        var result = await _service.VerifyAsync(qr);
+
+        ExpectUnknown(result);
+        Assert.DoesNotContain('#', result.VerifyUrl);
+        ExpectNoLookup();
+        _aesEncryptionMock.Verify(e => e.Decrypt(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Verify_Ton_WithoutBrantaParams_IsUnknownWithoutLookup()
+    {
+        var result = await _service.VerifyAsync($"ton://transfer/{UsdtTonAddress}?jetton={TonUsdtMaster}&amount=1");
+
+        ExpectUnknown(result);
+        Assert.DoesNotContain('#', result.VerifyUrl);
+        ExpectNoLookup();
+    }
+
+    [Fact]
+    public async Task Verify_BareTonAddresses_AreUnknownWithoutLookup()
+    {
+        ExpectUnknown(await _service.VerifyAsync(UsdtTonAddress));
+        ExpectUnknown(await _service.VerifyAsync(TonSwappedRecipient));
+        ExpectNoLookup();
+    }
+
     [Theory]
     [InlineData("pol", UsdtPolygonAddress)]
     [InlineData("eth", UsdtEthereumAddress)]

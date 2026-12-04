@@ -104,6 +104,9 @@ internal sealed record SolanaTokenRail(string Mint, DestinationType Type);
 /// <summary>A <c>tron:&lt;recipient&gt;?token=&lt;contract&gt;</c> rail.</summary>
 internal sealed record TronTokenRail(string Contract, DestinationType Type);
 
+/// <summary>A <c>ton://transfer/&lt;recipient&gt;?jetton=&lt;master&gt;</c> rail.</summary>
+internal sealed record TonTokenRail(string Master, DestinationType Type);
+
 /// <summary>
 /// Internal helpers for destination types used by verify and encrypt.
 /// </summary>
@@ -185,11 +188,32 @@ internal static class DestinationTypes
     internal static bool IsTronType(DestinationType type) =>
         TronTokenRails.Any(rail => rail.Type == type);
 
-    // TON still encrypts on AddPaymentAsync. It has no verify URI.
+    /// <summary>
+    /// <c>ton://transfer</c> <c>jetton</c> master selects exactly one destination type.
+    /// Masters are base64url, so they are case-sensitive.
+    /// </summary>
+    internal static readonly IReadOnlyList<TonTokenRail> TonTokenRails =
+    [
+        new("EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", DestinationType.UsdtTon),
+    ];
+
+    /// <summary>The destination type for a <c>ton://transfer</c> <c>jetton</c> master, if it names a rail.</summary>
+    internal static DestinationType? TonTokenType(string master)
+    {
+        foreach (var rail in TonTokenRails)
+        {
+            if (rail.Master == master) return rail.Type;
+        }
+        return null;
+    }
+
+    /// <summary>TON addresses are case-sensitive base64url, and one wallet has several string forms.</summary>
+    internal static bool IsTonType(DestinationType type) =>
+        TonTokenRails.Any(rail => rail.Type == type);
+
     private static readonly HashSet<DestinationType> UuidSecretTypes =
     [
         DestinationType.BitcoinAddress,
-        DestinationType.UsdtTon,
     ];
 
     /// <summary>Address rails encrypted with one random UUID secret (not a derived key).</summary>
@@ -197,5 +221,6 @@ internal static class DestinationTypes
         UuidSecretTypes.Contains(type)
         || EvmTokenRails.Any(rail => rail.Type == type)
         || IsSolanaType(type)
-        || IsTronType(type);
+        || IsTronType(type)
+        || IsTonType(type);
 }
