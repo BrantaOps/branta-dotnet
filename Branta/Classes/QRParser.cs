@@ -28,7 +28,8 @@ internal class QRParser
     /// <summary>
     /// Destination types this scan may decrypt. An ERC-681 scan sets exactly one type, from its chain id
     /// and token contract. A Solana Pay scan sets exactly one type, from its <c>spl-token</c> mint.
-    /// A <c>tron:</c> scan sets exactly one type, from its <c>token</c> contract. A bitcoin scan sets <c>BitcoinAddress</c>.
+    /// A <c>tron:</c> scan sets exactly one type, from its <c>token</c> contract. A <c>ton://transfer</c> scan sets exactly one type,
+    /// from its <c>jetton</c> master. A bitcoin scan sets <c>BitcoinAddress</c>.
     /// </summary>
     public IReadOnlyList<DestinationKind>? ExpectedSecretKeyTypes { get; private set; }
 
@@ -40,9 +41,13 @@ internal class QRParser
 
         var isErc681 = text.StartsWith("ethereum:", StringComparison.OrdinalIgnoreCase);
         var isTron = text.StartsWith("tron:", StringComparison.OrdinalIgnoreCase);
-        if (isErc681 || isTron || text.StartsWith("solana:", StringComparison.OrdinalIgnoreCase))
+        var isTon = text.StartsWith("ton:", StringComparison.OrdinalIgnoreCase);
+        if (isErc681 || isTron || isTon || text.StartsWith("solana:", StringComparison.OrdinalIgnoreCase))
         {
-            var transfer = isErc681 ? ParseErc681(text) : isTron ? ParseTron(text) : ParseSolanaPay(text);
+            var transfer = isErc681 ? ParseErc681(text)
+                : isTron ? ParseTron(text)
+                : isTon ? ParseTon(text)
+                : ParseSolanaPay(text);
             if (transfer == null)
             {
                 // Not a supported token transfer. Reads no branta params and cannot verify.
@@ -264,6 +269,34 @@ internal class QRParser
         var query = ParseQueryString(ExtractQuery(text));
         if (!query.TryGetValue("token", out var contract)) return null;
         var type = DestinationTypes.TronTokenType(contract);
+        if (type == null) return null;
+        return (type.Value, recipient);
+    }
+
+    private static bool IsTonAddress(string value) =>
+        value.Length == 48
+        && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
+
+    /// <summary>
+    /// TON jetton transfer <c>ton://transfer/&lt;recipient&gt;?jetton=&lt;master&gt;</c>. The <c>jetton</c> master selects one destination type.
+    /// The raw text must start with <c>//transfer/</c> after the scheme (lowercase host, no userinfo or port). The recipient is the raw text
+    /// up to the first <c>?</c> or <c>#</c>: a 48-character base64url address, case-sensitive, matched as the exact string.
+    /// <c>amount</c>, <c>text</c>, <c>bin</c>, and <c>exp</c> are not bound.
+    /// Returns null for anything else: a missing or unlisted master (native Toncoin), another host, or a recipient that is not a 48-character base64url address.
+    /// </summary>
+    private static (DestinationKind Type, string Address)? ParseTon(string text)
+    {
+        const string prefix = "//transfer/";
+        var after = text[(text.IndexOf(':') + 1)..];
+        if (!after.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        after = after[prefix.Length..];
+        var end = after.IndexOfAny(['?', '#']);
+        var recipient = end < 0 ? after : after[..end];
+        if (!IsTonAddress(recipient)) return null;
+
+        var query = ParseQueryString(ExtractQuery(text));
+        if (!query.TryGetValue("jetton", out var master)) return null;
+        var type = DestinationTypes.TonTokenType(master);
         if (type == null) return null;
         return (type.Value, recipient);
     }

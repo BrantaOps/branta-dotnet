@@ -334,7 +334,7 @@ public class BrantaService : IBrantaService
 
             decryptedExpectedRail = true;
             // A same-type sibling with a different address stays encrypted.
-            if (expectedOnChainAddress != null && !AddressesMatch(decrypted, expectedOnChainAddress, DestinationTypes.IsSolanaType(destination.Type.Value) || DestinationTypes.IsTronType(destination.Type.Value)))
+            if (expectedOnChainAddress != null && !AddressesMatch(decrypted, expectedOnChainAddress, DestinationTypes.IsSolanaType(destination.Type.Value) || DestinationTypes.IsTronType(destination.Type.Value) || DestinationTypes.IsTonType(destination.Type.Value)))
             {
                 continue;
             }
@@ -475,7 +475,7 @@ public class BrantaService : IBrantaService
 
     private static bool AddressesMatch(string a, string b, bool caseSensitive = false)
     {
-        // Solana and Tron addresses are base58, so compare them exactly. Skip the bech32 and 0x folds:
+        // Solana and Tron addresses are base58 and TON addresses are base64url, so compare them exactly. Skip the bech32 and 0x folds:
         // a base58 address can begin with "bc1".
         if (caseSensitive) return a == b;
 

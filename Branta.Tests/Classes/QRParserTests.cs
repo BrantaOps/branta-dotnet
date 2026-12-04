@@ -447,6 +447,143 @@ public class QRParserTests
         Assert.False(result.Destinations[0].SecretKey);
     }
 
+    private const string TonRecipient = "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K";
+    private const string TonUsdtMaster = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs";
+
+    public static IEnumerable<object[]> TonRails() =>
+        DestinationTypes.TonTokenRails.Select(r => new object[] { r.Type });
+
+    [Theory]
+    [MemberData(nameof(TonRails))]
+    public void QRParser_Ton_EveryRailBindsTheRecipientAndOneType(DestinationType type)
+    {
+        var rail = DestinationTypes.TonTokenRails.Single(r => r.Type == type);
+        var result = new QRParser(
+            $"ton://transfer/{TonRecipient}?jetton={rail.Master}&amount=5000&text=hello&branta_id=abc%2Bdef%3D&branta_secret=sec");
+
+        Assert.Equal(TonRecipient, result.Destination);
+        Assert.Single(result.Destinations);
+        Assert.Equal(type, result.DestinationType);
+        Assert.True(result.Destinations[0].SecretKey);
+        Assert.Equal([type], result.ExpectedSecretKeyTypes);
+        Assert.Equal("abc+def=", result.OnChainEncryptionText);
+        Assert.Equal("sec", result.OnChainEncryptionSecret);
+    }
+
+    [Fact]
+    public void QRParser_Ton_KeepsRecipientCase_FirstRepeatedKeyWins_FragmentNotRead()
+    {
+        var result = new QRParser(
+            $"TON://transfer/{TonRecipient}?JETTON={TonUsdtMaster}&jetton={TonRecipient}&Branta_Id=id&BRANTA_SECRET=sec&branta_id=other#jetton={TonRecipient}");
+
+        Assert.Equal(TonRecipient, result.Destination);
+        Assert.Equal(DestinationType.UsdtTon, result.DestinationType);
+        Assert.Equal("id", result.OnChainEncryptionText);
+        Assert.Equal("sec", result.OnChainEncryptionSecret);
+    }
+
+    [Fact]
+    public void QRParser_Ton_IgnoresAmountTextBinAndExp()
+    {
+        var result = new QRParser(
+            $"ton://transfer/{TonRecipient}?jetton={TonUsdtMaster}&amount=1&text=x&bin=te6cc&exp=1900000000&branta_id=id&branta_secret=sec");
+
+        Assert.Equal(TonRecipient, result.Destination);
+        Assert.Single(result.Destinations);
+        Assert.Equal(DestinationType.UsdtTon, result.DestinationType);
+        Assert.Equal([DestinationType.UsdtTon], result.ExpectedSecretKeyTypes);
+    }
+
+    public static IEnumerable<object[]> UnbindableTonForms()
+    {
+        var tail = "branta_id=abc&branta_secret=1234";
+        string[] forms =
+        [
+            // No jetton: native Toncoin.
+            $"ton://transfer/{TonRecipient}?amount=5000&{tail}",
+            $"ton://transfer/{TonRecipient}?jetton=&{tail}",
+            // The master is not listed, and masters are case-sensitive.
+            $"ton://transfer/{TonRecipient}?jetton={TonRecipient}&{tail}",
+            $"ton://transfer/{TonRecipient}?jetton={TonUsdtMaster.ToLowerInvariant()}&{tail}",
+            // Recipient is 47 or 49 characters, a raw address, empty, or not base64url.
+            $"ton://transfer/{TonRecipient[1..]}?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer/{TonRecipient}A?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer/0:83dfd552e63729b472fcbcc8c45ebcc6691702558b68ec7527e1ba403a0f31a8?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer/?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer/{TonRecipient[..^1]}+?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer/{TonRecipient[..^3]}%41AA?jetton={TonUsdtMaster}&{tail}",
+            // Path is taken raw: no trailing slash, no extra segments, no double slash.
+            $"ton://transfer/{TonRecipient}/?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer/{TonRecipient}/extra?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer//{TonRecipient}?jetton={TonUsdtMaster}&{tail}",
+            // Host is exactly lowercase transfer, with no userinfo or port.
+            $"ton://send/{TonRecipient}?jetton={TonUsdtMaster}&{tail}",
+            $"ton://Transfer/{TonRecipient}?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer:80/{TonRecipient}?jetton={TonUsdtMaster}&{tail}",
+            $"ton://user@transfer/{TonRecipient}?jetton={TonUsdtMaster}&{tail}",
+            $"ton://transfer.example.com/{TonRecipient}?jetton={TonUsdtMaster}&{tail}",
+            // Other shapes: legacy ton:<addr>, no authority, recipient as host.
+            $"ton:{TonRecipient}?jetton={TonUsdtMaster}&{tail}",
+            $"ton:transfer/{TonRecipient}?jetton={TonUsdtMaster}&{tail}",
+            $"ton:/transfer/{TonRecipient}?jetton={TonUsdtMaster}&{tail}",
+            $"ton://{TonRecipient}?jetton={TonUsdtMaster}&{tail}",
+            // The "?" is inside the fragment, so there is no query.
+            $"ton://transfer/{TonRecipient}#x?jetton={TonUsdtMaster}&{tail}",
+        ];
+        return forms.Select(f => new object[] { f });
+    }
+
+    [Theory]
+    [MemberData(nameof(UnbindableTonForms))]
+    public void QRParser_Ton_UnbindableFormsDoNotBind(string qr)
+    {
+        var result = new QRParser(qr);
+
+        Assert.Null(result.DestinationType);
+        Assert.Null(result.ExpectedSecretKeyTypes);
+        Assert.Null(result.OnChainEncryptionText);
+        Assert.Null(result.OnChainEncryptionSecret);
+        Assert.False(result.Destinations[0].SecretKey);
+    }
+
+    [Fact]
+    public void QRParser_Ton_DoesNotBindUserinfoPortHostCaseOrDotSegments()
+    {
+        const string other = "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by";
+        var tail = $"jetton={TonUsdtMaster}&branta_id=abc&branta_secret=1234";
+
+        // Positive control: the plain form still binds usdt_ton with the recipient as the bound value.
+        var plain = new QRParser($"ton://transfer/{TonRecipient}?{tail}");
+        Assert.Equal(TonRecipient, plain.Destination);
+        Assert.Equal(DestinationType.UsdtTon, plain.DestinationType);
+        Assert.Equal([DestinationType.UsdtTon], plain.ExpectedSecretKeyTypes);
+        Assert.Equal("abc", plain.OnChainEncryptionText);
+        Assert.Equal("1234", plain.OnChainEncryptionSecret);
+
+        string[] forms =
+        [
+            $"ton://x@transfer/{TonRecipient}",
+            $"ton://{other}@transfer/{TonRecipient}",
+            $"ton://transfer@transfer/{TonRecipient}",
+            $"ton://transfer:80/{TonRecipient}",
+            $"ton://transfer:/{TonRecipient}",
+            $"ton://TRANSFER/{TonRecipient}",
+            $"ton://transfer/{other}/../{TonRecipient}",
+            $"ton://transfer/./{TonRecipient}",
+            $"ton://transfer/%45{TonRecipient[1..]}",
+        ];
+        foreach (var form in forms)
+        {
+            var result = new QRParser($"{form}?{tail}");
+
+            Assert.True(result.DestinationType == null, $"bound: {form}");
+            Assert.True(result.ExpectedSecretKeyTypes == null, $"expected types set: {form}");
+            Assert.True(result.OnChainEncryptionText == null, $"read branta_id: {form}");
+            Assert.True(result.OnChainEncryptionSecret == null, $"read branta_secret: {form}");
+            Assert.False(result.Destinations[0].SecretKey, $"secret key flagged: {form}");
+        }
+    }
+
     [Fact]
     public void QRParser_UnparseableOrNonAsciiInput_IsAnUntypedDestination()
     {
@@ -461,6 +598,10 @@ public class QRParserTests
         var badTron = new QRParser("tron://[bad/transfer");
         Assert.Equal("tron://[bad/transfer", badTron.Destination);
         Assert.Null(badTron.DestinationType);
+
+        var badTon = new QRParser("ton://[bad/transfer");
+        Assert.Equal("ton://[bad/transfer", badTon.Destination);
+        Assert.Null(badTon.DestinationType);
 
         foreach (var text in new[] { "ethereum:é@8453/transfer?address=é", "ethereum:0xé@é/transfer#é?é", "ethereum:\U0001F600@\U0001F600/transfer" })
             Assert.Null(new QRParser(text).DestinationType);

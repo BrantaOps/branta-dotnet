@@ -363,4 +363,33 @@ public class StagingExampleQRCodeTests
         var result = await _service.VerifyAsync(qr);
         Assert.Equal(VerifyStatus.Unknown, result.Status);
     }
+
+    // Staging TON examples from the docs. They expire 2027-12-04 and need regenerating then.
+    [LiveFact]
+    public async Task Ton_ReturnsMatch()
+    {
+        var result = await _service.VerifyAsync(
+            "ton://transfer/EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by?jetton=EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs&branta_id=1gVqK%2BJEduLueAPOVVn%2FLwcfANIiPdU%2BhmruYrQcyHEPADC7oo%2BBOrJHQ6QUkekzakpKTtawdnGK4eR5GaNKndooVd2qbR2eOpC5tg%3D%3D&branta_secret=196d0478-3b6f-4214-84e6-3d01786bd367");
+        Assert.Equal(VerifyStatus.Match, result.Status);
+        Assert.Equal(DestinationType.UsdtTon, Assert.Single(result.MatchedDestinations!).Type);
+    }
+
+    [LiveFact]
+    public async Task Ton_SwappedRecipient_ReturnsTampered()
+    {
+        var result = await _service.VerifyAsync(
+            "ton://transfer/UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K?jetton=EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs&branta_id=1gVqK%2BJEduLueAPOVVn%2FLwcfANIiPdU%2BhmruYrQcyHEPADC7oo%2BBOrJHQ6QUkekzakpKTtawdnGK4eR5GaNKndooVd2qbR2eOpC5tg%3D%3D&branta_secret=196d0478-3b6f-4214-84e6-3d01786bd367");
+        Assert.Equal(VerifyStatus.Tampered, result.Status);
+        Assert.Null(result.MatchedDestinations);
+    }
+
+    [LiveTheory]
+    [InlineData("ton://transfer/EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by?jetton=EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs")]
+    [InlineData("ton://transfer/EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by?branta_id=1gVqK%2BJEduLueAPOVVn%2FLwcfANIiPdU%2BhmruYrQcyHEPADC7oo%2BBOrJHQ6QUkekzakpKTtawdnGK4eR5GaNKndooVd2qbR2eOpC5tg%3D%3D&branta_secret=196d0478-3b6f-4214-84e6-3d01786bd367")]
+    [InlineData("EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by")]
+    public async Task Ton_WithoutBrantaParamsOrJetton_ReturnsUnknown(string qr)
+    {
+        var result = await _service.VerifyAsync(qr);
+        Assert.Equal(VerifyStatus.Unknown, result.Status);
+    }
 }

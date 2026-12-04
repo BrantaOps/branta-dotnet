@@ -16,11 +16,6 @@ public class MultiRailRoundTripTests
     public static IEnumerable<object[]> EvmRails() =>
         DestinationTypes.EvmTokenRails.Select(r => new object[] { r.Type });
 
-    public static IEnumerable<object[]> PostOnlyRails() =>
-    [
-        [DestinationType.UsdtTon, "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by"],
-    ];
-
     private const string SolanaUsdcRecipient = "H7yyW3Sf7DMRwpovc3DaAsJrkrZ7qxthwdxi45V1EgvA";
     private const string SolanaUsdtRecipient = "DcMXDhhFJnoutz8oisA9XKUZRAarDVDqtpGjAcjxcQYL";
 
@@ -37,6 +32,16 @@ public class MultiRailRoundTripTests
     {
         var rail = DestinationTypes.TronTokenRails.Single(r => r.Type == type);
         return $"tron:{recipient}?token={rail.Contract}" +
+               $"&branta_id={Uri.EscapeDataString(encrypted)}&branta_secret={Uri.EscapeDataString(secret)}";
+    }
+
+    private const string TonUsdtRecipient = "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by";
+    private const string TonSwappedRecipient = "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K";
+
+    private static string TonUri(DestinationType type, string recipient, string encrypted, string secret)
+    {
+        var rail = DestinationTypes.TonTokenRails.Single(r => r.Type == type);
+        return $"ton://transfer/{recipient}?jetton={rail.Master}" +
                $"&branta_id={Uri.EscapeDataString(encrypted)}&branta_secret={Uri.EscapeDataString(secret)}";
     }
 
@@ -179,18 +184,36 @@ public class MultiRailRoundTripTests
         Assert.Equal(VerifyStatus.Unknown, noBranta.Status);
     }
 
-    /// <summary>TON still encrypts on AddPaymentAsync. It has no verify URI.</summary>
-    [LivePostTheory]
-    [MemberData(nameof(PostOnlyRails))]
-    public async Task Staging_PostOnlyRailsEncrypt(DestinationType type, string address)
+    [LivePostFact]
+    public async Task Staging_TonRoundTrip()
     {
+        const DestinationType type = DestinationType.UsdtTon;
         var added = await _service.AddPaymentAsync(new PaymentBuilder()
-            .AddDestination(address, type)
+            .AddDestination(TonUsdtRecipient, type)
             .SetTtl(120)
             .Build());
 
+        var encrypted = added.Payment.Destinations[0].Value;
         Assert.Equal(type, added.Payment.Destinations[0].Type);
-        Assert.NotEqual(address, added.Payment.Destinations[0].Value);
+
+        var match = await _service.VerifyAsync(TonUri(type, TonUsdtRecipient, encrypted, added.Secret));
+        Assert.Equal(VerifyStatus.Match, match.Status);
+        Assert.Single(match.MatchedDestinations!);
+        Assert.Equal(type, match.MatchedDestinations![0].Type);
+        Assert.Equal(TonUsdtRecipient, match.MatchedDestinations[0].Value);
+
+        var tampered = await _service.VerifyAsync(TonUri(type, TonSwappedRecipient, encrypted, added.Secret));
+        Assert.Equal(VerifyStatus.Tampered, tampered.Status);
+        Assert.DoesNotContain('#', tampered.VerifyUrl);
+
+        Assert.Equal(
+            VerifyStatus.Unknown,
+            (await _service.VerifyAsync(TonUri(type, TonUsdtRecipient, encrypted, Guid.NewGuid().ToString()))).Status);
+        Assert.Equal(VerifyStatus.Unknown, (await _service.VerifyAsync(TonUsdtRecipient)).Status);
+
+        var rail = DestinationTypes.TonTokenRails.Single(r => r.Type == type);
+        var noBranta = await _service.VerifyAsync($"ton://transfer/{TonUsdtRecipient}?jetton={rail.Master}");
+        Assert.Equal(VerifyStatus.Unknown, noBranta.Status);
     }
 
     [LivePostFact]
