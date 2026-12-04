@@ -547,6 +547,44 @@ public class QRParserTests
     }
 
     [Fact]
+    public void QRParser_Ton_DoesNotBindUserinfoPortHostCaseOrDotSegments()
+    {
+        const string other = "EQDtFpEwcFAEcRe5mLVh2N6C0y-_tur3BYOM93pEZPw390by";
+        var tail = $"jetton={TonUsdtMaster}&branta_id=abc&branta_secret=1234";
+
+        // Positive control: the plain form still binds usdt_ton with the recipient as the bound value.
+        var plain = new QRParser($"ton://transfer/{TonRecipient}?{tail}");
+        Assert.Equal(TonRecipient, plain.Destination);
+        Assert.Equal(DestinationType.UsdtTon, plain.DestinationType);
+        Assert.Equal([DestinationType.UsdtTon], plain.ExpectedSecretKeyTypes);
+        Assert.Equal("abc", plain.OnChainEncryptionText);
+        Assert.Equal("1234", plain.OnChainEncryptionSecret);
+
+        string[] forms =
+        [
+            $"ton://x@transfer/{TonRecipient}",
+            $"ton://{other}@transfer/{TonRecipient}",
+            $"ton://transfer@transfer/{TonRecipient}",
+            $"ton://transfer:80/{TonRecipient}",
+            $"ton://transfer:/{TonRecipient}",
+            $"ton://TRANSFER/{TonRecipient}",
+            $"ton://transfer/{other}/../{TonRecipient}",
+            $"ton://transfer/./{TonRecipient}",
+            $"ton://transfer/%45{TonRecipient[1..]}",
+        ];
+        foreach (var form in forms)
+        {
+            var result = new QRParser($"{form}?{tail}");
+
+            Assert.True(result.DestinationType == null, $"bound: {form}");
+            Assert.True(result.ExpectedSecretKeyTypes == null, $"expected types set: {form}");
+            Assert.True(result.OnChainEncryptionText == null, $"read branta_id: {form}");
+            Assert.True(result.OnChainEncryptionSecret == null, $"read branta_secret: {form}");
+            Assert.False(result.Destinations[0].SecretKey, $"secret key flagged: {form}");
+        }
+    }
+
+    [Fact]
     public void QRParser_UnparseableOrNonAsciiInput_IsAnUntypedDestination()
     {
         var bad = new QRParser("ethereum://[bad/transfer");
