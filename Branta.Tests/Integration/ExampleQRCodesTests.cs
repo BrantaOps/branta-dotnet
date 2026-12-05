@@ -423,3 +423,40 @@ public class StagingExampleQRCodeTests
         Assert.Equal(VerifyStatus.Unknown, result.Status);
     }
 }
+
+// Shared-key brand examples from the docs (staging only). Both expire 2027-12-05 and need regenerating then.
+// The brand is the main card and the publishing platform comes back as ParentPlatform.
+public class StagingBrandExampleQRCodeTests
+{
+    private readonly IBrantaService _service = ServiceFactory.Create(BrantaEnvironment.Staging);
+
+    private const string BrandWithLogo =
+        "bitcoin:bc1qgw3dzmhnyvcswc9r0v0z0ajtp8ulm4nuyeahwr?branta_id=DKc5dg1kCGEdiIO27S4p2aVKOKL804Kv3p6BslsE52o7cZkJHQj0h3%2F96w11k%2BlReBoVQRdU5jAeLvlqBb7gIjxqfBS3Rw%3D%3D&branta_secret=83e36aa5-f69d-47a3-9a9a-e6297d670f6f";
+
+    private const string BrandNameOnly =
+        "bitcoin:bc1qgw3dzmhnyvcswc9r0v0z0ajtp8ulm4nuyeahwr?branta_id=koSht6T6MwZACBxEBXrBLNP7jyhQe47B6NdpJgRr%2BdjKkMAcK7LKNcDU65Bi%2FcK26FiDQoe1CI2CVvBPeZj3GnaWMIS3%2Fg%3D%3D&branta_secret=cef631fe-6d2a-491c-8c90-811325276a7f";
+
+    [LiveFact]
+    public async Task BrandWithALogo_IsTheMainCardWithBrantaAsTheParent()
+    {
+        var result = await _service.VerifyAsync(BrandWithLogo);
+        Assert.Equal(VerifyStatus.Match, result.Status);
+        var payment = Assert.Single(result.Payments!);
+        Assert.Equal("Acme Coffee", payment.Platform);
+        Assert.StartsWith("https://staging.guardrail.branta.pro/", payment.PlatformLogoUrl);
+        Assert.Null(payment.PlatformLogoLightUrl);
+        Assert.Equal("Branta", payment.ParentPlatform?.Name);
+    }
+
+    [LiveFact]
+    public async Task BrandWithANameOnly_HasNoLogoAndDoesNotBorrowTheParentLogo()
+    {
+        var result = await _service.VerifyAsync(BrandNameOnly);
+        Assert.Equal(VerifyStatus.Match, result.Status);
+        var payment = Assert.Single(result.Payments!);
+        Assert.Equal("Acme Tea", payment.Platform);
+        Assert.Null(payment.PlatformLogoUrl);
+        Assert.Null(payment.PlatformLogoLightUrl);
+        Assert.Equal("Branta", payment.ParentPlatform?.Name);
+    }
+}
