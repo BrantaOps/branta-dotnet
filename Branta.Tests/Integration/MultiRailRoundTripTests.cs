@@ -45,6 +45,13 @@ public class MultiRailRoundTripTests
                $"&branta_id={Uri.EscapeDataString(encrypted)}&branta_secret={Uri.EscapeDataString(secret)}";
     }
 
+    private const string EthDeposit = "0x278297528c32eCa01295B0d2135984d3442ec963";
+    private const string EthSwappedDeposit = "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B";
+
+    private static string NativeEthUri(string recipient, string encrypted, string secret) =>
+        $"ethereum:{recipient}@1?value=1000000000000000000" +
+        $"&branta_id={Uri.EscapeDataString(encrypted)}&branta_secret={Uri.EscapeDataString(secret)}";
+
     private static string SolanaUri(DestinationType type, string recipient, string encrypted, string secret)
     {
         var rail = DestinationTypes.SolanaTokenRails.Single(r => r.Type == type);
@@ -213,6 +220,41 @@ public class MultiRailRoundTripTests
 
         var rail = DestinationTypes.TonTokenRails.Single(r => r.Type == type);
         var noBranta = await _service.VerifyAsync($"ton://transfer/{TonUsdtRecipient}?jetton={rail.Master}");
+        Assert.Equal(VerifyStatus.Unknown, noBranta.Status);
+    }
+
+    [LivePostFact]
+    public async Task Staging_NativeEthRoundTrip()
+    {
+        const DestinationType type = DestinationType.EthEthereum;
+        var added = await _service.AddPaymentAsync(new PaymentBuilder()
+            .AddDestination(EthDeposit, type)
+            .SetTtl(120)
+            .Build());
+
+        var encrypted = added.Payment.Destinations[0].Value;
+        Assert.Equal(type, added.Payment.Destinations[0].Type);
+
+        var match = await _service.VerifyAsync(NativeEthUri(EthDeposit, encrypted, added.Secret));
+        Assert.Equal(VerifyStatus.Match, match.Status);
+        Assert.Single(match.MatchedDestinations!);
+        Assert.Equal(type, match.MatchedDestinations![0].Type);
+        Assert.Equal(EthDeposit, match.MatchedDestinations[0].Value);
+
+        Assert.Equal(
+            VerifyStatus.Match,
+            (await _service.VerifyAsync(NativeEthUri(EthDeposit.ToLowerInvariant(), encrypted, added.Secret))).Status);
+
+        var tampered = await _service.VerifyAsync(NativeEthUri(EthSwappedDeposit, encrypted, added.Secret));
+        Assert.Equal(VerifyStatus.Tampered, tampered.Status);
+        Assert.DoesNotContain('#', tampered.VerifyUrl);
+
+        Assert.Equal(
+            VerifyStatus.Unknown,
+            (await _service.VerifyAsync(NativeEthUri(EthDeposit, encrypted, Guid.NewGuid().ToString()))).Status);
+        Assert.Equal(VerifyStatus.Unknown, (await _service.VerifyAsync(EthDeposit)).Status);
+
+        var noBranta = await _service.VerifyAsync($"ethereum:{EthDeposit}@1?value=1000000000000000000");
         Assert.Equal(VerifyStatus.Unknown, noBranta.Status);
     }
 

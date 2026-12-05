@@ -37,6 +37,10 @@ public class BrantaServiceTests
     private const string EncryptedUsdtTonAddress = "encrypted-usdt-ton-address";
     private const string UsdtSolanaAddress = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
     private const string EncryptedUsdtSolanaAddress = "encrypted-usdt-solana-address";
+    // Native ETH. Not used by any other fake-encryptor entry, so a collision cannot hide a failure.
+    private const string EthAddress = "0x71C7656EC7ab88b098defB751B7401B5f6d8976F";
+    private const string EncryptedEthAddress = "encrypted-eth-address";
+    private const string SwappedEthAddress = "0x2546BcD3c84621e976D8185a91A922aE77ECEc30";
     private const string UsdcSolanaAddress = "7EqQdEULxWcraVx3mXKFjc84LhCkMGZCkRuDofycyinf";
     private const string EncryptedUsdcSolanaAddress = "encrypted-usdc-solana-address";
     private const string EncryptedUsdtPolygonAddress = "encrypted-usdt-polygon-address";
@@ -94,6 +98,7 @@ public class BrantaServiceTests
         _aesEncryptionMock.Setup(e => e.Decrypt(EncryptedUsdtTronAddress, Secret)).Returns(UsdtTronAddress);
         _aesEncryptionMock.Setup(e => e.Decrypt(EncryptedUsdtTonAddress, Secret)).Returns(UsdtTonAddress);
         _aesEncryptionMock.Setup(e => e.Decrypt(EncryptedUsdtSolanaAddress, Secret)).Returns(UsdtSolanaAddress);
+        _aesEncryptionMock.Setup(e => e.Decrypt(EncryptedEthAddress, Secret)).Returns(EthAddress);
         _aesEncryptionMock.Setup(e => e.Decrypt(EncryptedUsdcSolanaAddress, Secret)).Returns(UsdcSolanaAddress);
         _aesEncryptionMock.Setup(e => e.Encrypt(UsdtTronAddress, Secret, false)).Returns(EncryptedUsdtTronAddress);
         _aesEncryptionMock.Setup(e => e.Encrypt(BitcoinAddress, Secret, false)).Returns(EncryptedBitcoinAddress);
@@ -106,6 +111,7 @@ public class BrantaServiceTests
         _aesEncryptionMock.Setup(e => e.Encrypt(UsdcBscAddress, Secret, false)).Returns(EncryptedUsdcBscAddress);
         _aesEncryptionMock.Setup(e => e.Encrypt(UsdtTonAddress, Secret, false)).Returns(EncryptedUsdtTonAddress);
         _aesEncryptionMock.Setup(e => e.Encrypt(UsdtSolanaAddress, Secret, false)).Returns(EncryptedUsdtSolanaAddress);
+        _aesEncryptionMock.Setup(e => e.Encrypt(EthAddress, Secret, false)).Returns(EncryptedEthAddress);
         _aesEncryptionMock.Setup(e => e.Encrypt(UsdcSolanaAddress, Secret, false)).Returns(EncryptedUsdcSolanaAddress);
     }
 
@@ -1164,6 +1170,154 @@ public class BrantaServiceTests
         ExpectNoLookup();
     }
 
+    /// <summary>Native ETH transfer URI with the branta params. <paramref name="chain"/> is the text after the address.</summary>
+    private static string EthUri(string address, string encrypted, string secret = Secret, string extra = "", string chain = "@1") =>
+        $"ethereum:{address}{chain}?{extra}branta_id={Uri.EscapeDataString(encrypted)}&branta_secret={Uri.EscapeDataString(secret)}";
+
+    [Fact]
+    public async Task Verify_NativeEth_MatchesAndSetsMatchedDestinations()
+    {
+        var encrypted = ServePayment((DestinationType.EthEthereum, EthAddress));
+
+        var result = await _service.VerifyAsync(EthUri(EthAddress, encrypted[0], extra: "value=1000000000000000000&"));
+
+        _clientMock.Verify(c => c.GetPaymentsAsync(encrypted[0], It.IsAny<BrantaApiOptions?>(), It.IsAny<CancellationToken>()), Times.Once);
+        ExpectMatch(result);
+        Assert.Single(result.MatchedDestinations!);
+        Assert.Equal(DestinationType.EthEthereum, result.MatchedDestinations![0].Type);
+        Assert.Equal(EthAddress, result.MatchedDestinations[0].Value);
+        Assert.False(result.MatchedDestinations[0].IsEncrypted);
+        Assert.Contains("#k-zk-0=", result.VerifyUrl);
+    }
+
+    [Fact]
+    public async Task Verify_NativeEth_LookupCarriesTheCiphertextIdOnly()
+    {
+        var encrypted = ServePayment((DestinationType.EthEthereum, EthAddress));
+        var lookups = new List<string>();
+        _clientMock
+            .Setup(c => c.GetPaymentsAsync(It.IsAny<string>(), It.IsAny<BrantaApiOptions?>(), It.IsAny<CancellationToken>()))
+            .Callback<string, BrantaApiOptions?, CancellationToken>((id, _, _) => lookups.Add(id))
+            .ReturnsAsync([new Payment { Destinations = [new Destination { Value = encrypted[0], Type = DestinationType.EthEthereum, Id = "zk-0" }] }]);
+
+        ExpectMatch(await _service.VerifyAsync(EthUri(EthAddress, encrypted[0], extra: "value=1&")));
+
+        var sent = Assert.Single(lookups);
+        Assert.Equal(encrypted[0], sent);
+        Assert.DoesNotContain(EthAddress, sent, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(Secret, sent, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("value=999999&")]
+    [InlineData("gas=21000&")]
+    [InlineData("gasLimit=1&")]
+    [InlineData("gasPrice=1&")]
+    [InlineData("uint256=1&")]
+    public async Task Verify_NativeEth_AmountAndGasAreNotBound(string extra)
+    {
+        var encrypted = ServePayment((DestinationType.EthEthereum, EthAddress));
+
+        ExpectMatch(await _service.VerifyAsync(EthUri(EthAddress, encrypted[0], extra: extra)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Verify_NativeEth_RecipientDifferingOnlyByCase_IsMatch(bool upper)
+    {
+        var encrypted = ServePayment((DestinationType.EthEthereum, EthAddress));
+        var recipient = upper ? $"0x{EthAddress[2..].ToUpperInvariant()}" : EthAddress.ToLowerInvariant();
+
+        ExpectMatch(await _service.VerifyAsync(EthUri(recipient, encrypted[0])));
+    }
+
+    [Fact]
+    public async Task Verify_NativeEth_SwappedRecipient_IsTampered()
+    {
+        var encrypted = ServePayment((DestinationType.EthEthereum, EthAddress));
+
+        var result = await _service.VerifyAsync(EthUri(SwappedEthAddress, encrypted[0]));
+
+        ExpectTampered(result);
+        Assert.Null(result.MatchedDestinations);
+        Assert.DoesNotContain('#', result.VerifyUrl);
+    }
+
+    [Fact]
+    public async Task Verify_NativeEth_SchemeAndKeysAreCaseInsensitive()
+    {
+        var encrypted = ServePayment((DestinationType.EthEthereum, EthAddress));
+        var qr = $"ETHEREUM:{EthAddress}@1?VALUE=1&Branta_Id={Uri.EscapeDataString(encrypted[0])}&BRANTA_SECRET={Secret}";
+
+        ExpectMatch(await _service.VerifyAsync(qr));
+    }
+
+    [Fact]
+    public async Task Verify_NativeEth_DecryptsOnlyTheNativeRail()
+    {
+        var encrypted = ServePayment(
+            (DestinationType.EthEthereum, EthAddress),
+            (DestinationType.UsdtEthereum, UsdtEthereumAddress));
+
+        var result = await _service.VerifyAsync(EthUri(EthAddress, encrypted[0]));
+
+        ExpectMatch(result);
+        Assert.False(result.Payments![0].Destinations[0].IsEncrypted);
+        Assert.True(result.Payments[0].Destinations[1].IsEncrypted);
+        Assert.Single(result.MatchedDestinations!);
+        Assert.Equal(DestinationType.EthEthereum, result.MatchedDestinations![0].Type);
+    }
+
+    [Fact]
+    public async Task Verify_NativeEth_WhenOnlyAnotherRailIsPosted_IsUnknown()
+    {
+        var encrypted = ServePayment((DestinationType.UsdtEthereum, EthAddress));
+
+        var result = await _service.VerifyAsync(EthUri(EthAddress, encrypted[0]));
+
+        ExpectUnknown(result);
+        Assert.Null(result.MatchedDestinations);
+    }
+
+    public static IEnumerable<object[]> UnbindableNativeEthForms() =>
+    [
+        ["no chain id", EthUri(EthAddress, EncryptedEthAddress, chain: "")],
+        ["another chain", EthUri(EthAddress, EncryptedEthAddress, chain: "@137")],
+        ["zero-padded chain id", EthUri(EthAddress, EncryptedEthAddress, chain: "@01")],
+        ["a function", EthUri(EthAddress, EncryptedEthAddress, chain: "@1/transfer")],
+        ["an address parameter", EthUri(EthAddress, EncryptedEthAddress, extra: $"address={SwappedEthAddress}&")],
+        ["an ENS name", EthUri("vitalik.eth", EncryptedEthAddress)],
+        ["a pay- prefix", EthUri($"pay-{EthAddress}", EncryptedEthAddress)],
+    ];
+
+    [Theory]
+    [MemberData(nameof(UnbindableNativeEthForms))]
+    public async Task Verify_NativeEth_UnbindableForms_AreUnknownWithoutLookup(string name, string qr)
+    {
+        var result = await _service.VerifyAsync(qr);
+
+        ExpectUnknown(result);
+        Assert.True(result.MatchedDestinations == null, name);
+        ExpectNoLookup();
+        _aesEncryptionMock.Verify(e => e.Decrypt(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Verify_NativeEth_WithoutBrantaParams_IsUnknownWithoutLookup()
+    {
+        ExpectUnknown(await _service.VerifyAsync($"ethereum:{EthAddress}@1?value=1"));
+        ExpectNoLookup();
+    }
+
+    [Fact]
+    public async Task Verify_BareEthAddress_IsUnknownWithoutLookup()
+    {
+        ExpectUnknown(await _service.VerifyAsync(EthAddress));
+        ExpectNoLookup();
+    }
+
     private const string TonUsdtMaster = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs";
     private const string TonSwappedRecipient = "UQDYzZmfsrGzhObKJUw4gzdeIxEai3jAFbiGKGwxvxHinf4K";
 
@@ -1378,6 +1532,7 @@ public class BrantaServiceTests
     [InlineData(UsdtTonAddress, DestinationType.UsdtTon, EncryptedUsdtTonAddress)]
     [InlineData(UsdtSolanaAddress, DestinationType.UsdtSolana, EncryptedUsdtSolanaAddress)]
     [InlineData(UsdcSolanaAddress, DestinationType.UsdcSolana, EncryptedUsdcSolanaAddress)]
+    [InlineData(EthAddress, DestinationType.EthEthereum, EncryptedEthAddress)]
     public async Task AddPayment_SecretKeyRails_EncryptWithSecret(string address, DestinationType type, string encrypted)
     {
         Payment? posted = null;
@@ -1394,6 +1549,8 @@ public class BrantaServiceTests
         Assert.Equal(encrypted, posted.Destinations[0].Value);
         Assert.Equal(Secret, result.Secret);
         _aesEncryptionMock.Verify(e => e.Encrypt(address, Secret, false), Times.Once);
+        // The request body carries the ciphertext and never the address, in any letter case.
+        Assert.DoesNotContain(address, System.Text.Json.JsonSerializer.Serialize(posted), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
