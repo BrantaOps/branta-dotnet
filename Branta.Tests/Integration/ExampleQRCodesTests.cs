@@ -392,4 +392,34 @@ public class StagingExampleQRCodeTests
         var result = await _service.VerifyAsync(qr);
         Assert.Equal(VerifyStatus.Unknown, result.Status);
     }
+
+    // Staging native ETH examples from the docs. They expire 2027-12-04 and need regenerating then.
+    [LiveFact]
+    public async Task NativeEth_ReturnsMatch()
+    {
+        var result = await _service.VerifyAsync(
+            "ethereum:0x278297528c32eCa01295B0d2135984d3442ec963@1?value=10000000000000000&branta_id=5S1FWw40XxU%2FX05OI53OqGfKyOMJnLg6qqMqfCB8M8Bc1a%2B6FXhuKSeEcwr5S5w9LSGhoQqD%2FQN7NGNIeUYi%2FGU0HfpH7w%3D%3D&branta_secret=fd040b80-ffee-4407-ac47-2265b230e5cc");
+        Assert.Equal(VerifyStatus.Match, result.Status);
+        Assert.Equal(DestinationType.EthEthereum, Assert.Single(result.MatchedDestinations!).Type);
+    }
+
+    [LiveFact]
+    public async Task NativeEth_SwappedRecipient_ReturnsTampered()
+    {
+        var result = await _service.VerifyAsync(
+            "ethereum:0x2222222222222222222222222222222222222222@1?value=10000000000000000&branta_id=5S1FWw40XxU%2FX05OI53OqGfKyOMJnLg6qqMqfCB8M8Bc1a%2B6FXhuKSeEcwr5S5w9LSGhoQqD%2FQN7NGNIeUYi%2FGU0HfpH7w%3D%3D&branta_secret=fd040b80-ffee-4407-ac47-2265b230e5cc");
+        Assert.Equal(VerifyStatus.Tampered, result.Status);
+        Assert.Null(result.MatchedDestinations);
+    }
+
+    [LiveTheory]
+    [InlineData("0x278297528c32eCa01295B0d2135984d3442ec963")]
+    [InlineData("ethereum:0x278297528c32eCa01295B0d2135984d3442ec963@1?value=10000000000000000")]
+    [InlineData("ethereum:0x278297528c32eCa01295B0d2135984d3442ec963?value=10000000000000000&branta_id=5S1FWw40XxU%2FX05OI53OqGfKyOMJnLg6qqMqfCB8M8Bc1a%2B6FXhuKSeEcwr5S5w9LSGhoQqD%2FQN7NGNIeUYi%2FGU0HfpH7w%3D%3D&branta_secret=fd040b80-ffee-4407-ac47-2265b230e5cc")]
+    [InlineData("ethereum:0x278297528c32eCa01295B0d2135984d3442ec963@1?address=0x2222222222222222222222222222222222222222&value=10000000000000000&branta_id=5S1FWw40XxU%2FX05OI53OqGfKyOMJnLg6qqMqfCB8M8Bc1a%2B6FXhuKSeEcwr5S5w9LSGhoQqD%2FQN7NGNIeUYi%2FGU0HfpH7w%3D%3D&branta_secret=fd040b80-ffee-4407-ac47-2265b230e5cc")]
+    public async Task NativeEth_WithoutBrantaParamsChainIdOrWithAnAddressParam_ReturnsUnknown(string qr)
+    {
+        var result = await _service.VerifyAsync(qr);
+        Assert.Equal(VerifyStatus.Unknown, result.Status);
+    }
 }

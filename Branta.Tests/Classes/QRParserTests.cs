@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Branta;
 
 namespace Branta.Tests.Classes;
@@ -582,6 +583,107 @@ public class QRParserTests
             Assert.True(result.OnChainEncryptionSecret == null, $"read branta_secret: {form}");
             Assert.False(result.Destinations[0].SecretKey, $"secret key flagged: {form}");
         }
+    }
+
+    private const string NativeEthRecipient = "0x278297528c32eCa01295B0d2135984d3442ec963";
+
+    /// <summary>One vector from the native ETH list shared by every Branta SDK.</summary>
+    private static IEnumerable<JsonElement> NativeEthVectors()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "native-eth-uris.json");
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        return document.RootElement.GetProperty("vectors").EnumerateArray().Select(v => v.Clone()).ToList();
+    }
+
+    private static string? NullableString(JsonElement vector, string name) =>
+        vector.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    public static IEnumerable<object?[]> BoundNativeEthVectors() =>
+        NativeEthVectors().Where(v => v.GetProperty("bound").GetBoolean()).Select(v => new object?[]
+        {
+            v.GetProperty("name").GetString(),
+            v.GetProperty("uri").GetString(),
+            v.GetProperty("address").GetString(),
+            NullableString(v, "id"),
+            NullableString(v, "secret"),
+        });
+
+    public static IEnumerable<object?[]> NotBoundNativeEthVectors() =>
+        NativeEthVectors().Where(v => !v.GetProperty("bound").GetBoolean()).Select(v => new object?[]
+        {
+            v.GetProperty("name").GetString(),
+            v.GetProperty("uri").GetString(),
+        });
+
+    [Fact]
+    public void QRParser_NativeEth_FixtureHasTheSharedVectors()
+    {
+        var vectors = NativeEthVectors().ToList();
+
+        Assert.Equal(38, vectors.Count);
+        Assert.Equal(10, vectors.Count(v => v.GetProperty("bound").GetBoolean()));
+    }
+
+    [Theory]
+    [MemberData(nameof(BoundNativeEthVectors))]
+    public void QRParser_NativeEth_Bound(string name, string uri, string address, string? id, string? secret)
+    {
+        var result = new QRParser(uri);
+
+        Assert.True(result.Destinations.Count == 1, name);
+        Assert.Equal(address, result.Destination);
+        Assert.Equal(DestinationType.EthEthereum, result.DestinationType);
+        Assert.True(result.Destinations[0].SecretKey, name);
+        Assert.Equal([DestinationType.EthEthereum], result.ExpectedSecretKeyTypes);
+        Assert.Equal(id, result.OnChainEncryptionText);
+        Assert.Equal(secret, result.OnChainEncryptionSecret);
+    }
+
+    [Theory]
+    [MemberData(nameof(NotBoundNativeEthVectors))]
+    public void QRParser_NativeEth_NotBound(string name, string uri)
+    {
+        var result = new QRParser(uri);
+
+        Assert.True(result.ExpectedSecretKeyTypes == null, $"expected types set: {name}");
+        Assert.True(result.OnChainEncryptionText == null, $"read branta_id: {name}");
+        Assert.True(result.OnChainEncryptionSecret == null, $"read branta_secret: {name}");
+        Assert.True(result.Destinations.All(d => !d.SecretKey), $"secret key flagged: {name}");
+    }
+
+    [Fact]
+    public void QRParser_NativeEth_DoesNotChangeTokenTransfers()
+    {
+        var rail = DestinationTypes.EvmTokenRails[0];
+        var result = new QRParser(
+            $"ethereum:{rail.Contract}@{rail.ChainId}/transfer?address={NativeEthRecipient}&uint256=1&branta_id=abc&branta_secret=sec");
+
+        Assert.Equal(NativeEthRecipient, result.Destination);
+        Assert.Equal(rail.Type, result.DestinationType);
+        Assert.Equal([rail.Type], result.ExpectedSecretKeyTypes);
+    }
+
+    [Fact]
+    public void QRParser_NativeEth_ATokenUriNeverBindsTheNativeRail()
+    {
+        foreach (var rail in DestinationTypes.EvmTokenRails)
+        {
+            var result = new QRParser(
+                $"ethereum:{rail.Contract}@{rail.ChainId}/transfer?address={NativeEthRecipient}&branta_id=abc&branta_secret=sec");
+
+            Assert.NotNull(result.ExpectedSecretKeyTypes);
+            Assert.DoesNotContain(DestinationType.EthEthereum, result.ExpectedSecretKeyTypes!);
+        }
+    }
+
+    [Fact]
+    public void QRParser_NativeEth_ABareAddressIsNotATransfer()
+    {
+        var result = new QRParser(NativeEthRecipient);
+
+        Assert.Equal(NativeEthRecipient, result.Destination);
+        Assert.Null(result.DestinationType);
+        Assert.Null(result.ExpectedSecretKeyTypes);
     }
 
     [Fact]

@@ -29,7 +29,7 @@ internal class QRParser
     /// Destination types this scan may decrypt. An ERC-681 scan sets exactly one type, from its chain id
     /// and token contract. A Solana Pay scan sets exactly one type, from its <c>spl-token</c> mint.
     /// A <c>tron:</c> scan sets exactly one type, from its <c>token</c> contract. A <c>ton://transfer</c> scan sets exactly one type,
-    /// from its <c>jetton</c> master. A bitcoin scan sets <c>BitcoinAddress</c>.
+    /// from its <c>jetton</c> master. A native ETH scan, <c>ethereum:&lt;address&gt;@1</c>, sets <c>EthEthereum</c>. A bitcoin scan sets <c>BitcoinAddress</c>.
     /// </summary>
     public IReadOnlyList<DestinationKind>? ExpectedSecretKeyTypes { get; private set; }
 
@@ -39,12 +39,12 @@ internal class QRParser
     {
         var text = NormalizeQrText(qrText);
 
-        var isErc681 = text.StartsWith("ethereum:", StringComparison.OrdinalIgnoreCase);
+        var isEthereum = text.StartsWith("ethereum:", StringComparison.OrdinalIgnoreCase);
         var isTron = text.StartsWith("tron:", StringComparison.OrdinalIgnoreCase);
         var isTon = text.StartsWith("ton:", StringComparison.OrdinalIgnoreCase);
-        if (isErc681 || isTron || isTon || text.StartsWith("solana:", StringComparison.OrdinalIgnoreCase))
+        if (isEthereum || isTron || isTon || text.StartsWith("solana:", StringComparison.OrdinalIgnoreCase))
         {
-            var transfer = isErc681 ? ParseErc681(text)
+            var transfer = isEthereum ? ParseEthereum(text)
                 : isTron ? ParseTron(text)
                 : isTon ? ParseTon(text)
                 : ParseSolanaPay(text);
@@ -175,6 +175,80 @@ internal class QRParser
         var end = after.IndexOfAny(['?', '#']);
         var path = end < 0 ? after : after[..end];
         return path.StartsWith('/') ? path[1..] : path;
+    }
+
+    /// <summary>
+    /// The raw text split once, the same way in every Branta SDK: after the first <c>:</c>, cut at the first <c>#</c>, then split
+    /// at the first <c>?</c>. Nothing is decoded or normalised, so the shape checks do not depend on a URL library.
+    /// </summary>
+    private static (string Path, string Query) SplitRaw(string text)
+    {
+        var afterScheme = text[(text.IndexOf(':') + 1)..];
+        var hash = afterScheme.IndexOf('#');
+        var beforeFragment = hash < 0 ? afterScheme : afterScheme[..hash];
+        var question = beforeFragment.IndexOf('?');
+        return question < 0
+            ? (beforeFragment, "")
+            : (beforeFragment[..question], beforeFragment[(question + 1)..]);
+    }
+
+    /// <summary>True when a raw query has <paramref name="key"/>, in any letter case, with any value, even empty or malformed.</summary>
+    private static bool HasQueryKey(string query, string key)
+    {
+        foreach (var part in query.Split('&'))
+        {
+            var eq = part.IndexOf('=');
+            var rawKey = eq < 0 ? part : part[..eq];
+            var decoded = rawKey;
+            try
+            {
+                decoded = Uri.UnescapeDataString(rawKey);
+            }
+            catch (UriFormatException)
+            {
+                // A key that does not decode is compared as written.
+            }
+            if (string.Equals(decoded, key, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Native ETH path: a lowercase <c>0x</c>, 40 hex digits in any case, and exactly <c>@1</c>. <c>0X</c> is not bound.</summary>
+    private static bool TryMatchNativeEthPath(string path, out string address)
+    {
+        const string suffix = "@1";
+        address = "";
+        if (path.Length != 42 + suffix.Length) return false;
+        if (!path.EndsWith(suffix, StringComparison.Ordinal)) return false;
+        if (path[0] != '0' || path[1] != 'x') return false;
+        for (var i = 2; i < 42; i++)
+        {
+            if (!char.IsAsciiHexDigit(path[i])) return false;
+        }
+        address = path[..42];
+        return true;
+    }
+
+    /// <summary>
+    /// Native ETH, <c>ethereum:&lt;recipient&gt;@1</c>. The chain id is part of the type, and there is no contract or function.
+    /// The shape is checked on the raw text: the path must be exactly <c>&lt;0x address&gt;@1</c>, so a function (<c>/transfer</c>),
+    /// a leading slash, <c>;</c> parameters, an ENS name, a percent-encoded character, and any other chain are not bound.
+    /// An <c>address</c> query key is not bound either. The recipient is the path, and a wallet might read that key as the recipient.
+    /// </summary>
+    private static (DestinationKind Type, string Address)? ParseNativeEth(string address, string query)
+    {
+        if (HasQueryKey(query, "address")) return null;
+        return (DestinationKind.EthEthereum, address);
+    }
+
+    /// <summary>
+    /// <c>ethereum:</c> is either a native transfer or an ERC-681 token transfer. The two are told apart by the raw path:
+    /// a path of exactly <c>&lt;0x address&gt;@1</c> is native and is decided there, native or not bound, and never reaches the token parser.
+    /// </summary>
+    private static (DestinationKind Type, string Address)? ParseEthereum(string text)
+    {
+        var (path, query) = SplitRaw(text);
+        return TryMatchNativeEthPath(path, out var address) ? ParseNativeEth(address, query) : ParseErc681(text);
     }
 
     private static bool IsEvmAddress(string value) =>

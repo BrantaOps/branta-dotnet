@@ -92,7 +92,9 @@ public enum DestinationType
     [JsonPropertyName("usdt_arbitrum")]
     UsdtArbitrum,
     [JsonPropertyName("usdc_arbitrum")]
-    UsdcArbitrum
+    UsdcArbitrum,
+    [JsonPropertyName("eth_ethereum")]
+    EthEthereum
 }
 
 /// <summary>An ERC-681 <c>ethereum:&lt;contract&gt;@&lt;chainId&gt;/transfer</c> rail.</summary>
@@ -214,6 +216,8 @@ internal static class DestinationTypes
     private static readonly HashSet<DestinationType> UuidSecretTypes =
     [
         DestinationType.BitcoinAddress,
+        // Native ETH on mainnet. There is no token contract, so the chain id alone selects the type.
+        DestinationType.EthEthereum,
     ];
 
     /// <summary>Address rails encrypted with one random UUID secret (not a derived key).</summary>

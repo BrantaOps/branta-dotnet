@@ -124,6 +124,16 @@ public class DestinationTypesTest
     }
 
     [Fact]
+    public void EthEthereum_IsNativeAndNotATokenRail()
+    {
+        Assert.True(DestinationTypes.IsSecretKeyAddress(DestinationType.EthEthereum));
+        Assert.DoesNotContain(DestinationTypes.EvmTokenRails, rail => rail.Type == DestinationType.EthEthereum);
+        Assert.False(DestinationTypes.IsSolanaType(DestinationType.EthEthereum));
+        Assert.False(DestinationTypes.IsTronType(DestinationType.EthEthereum));
+        Assert.False(DestinationTypes.IsTonType(DestinationType.EthEthereum));
+    }
+
+    [Fact]
     public void IsSecretKeyAddress_CoversBitcoinEvmSolanaTronTonRails()
     {
         Assert.True(DestinationTypes.IsSecretKeyAddress(DestinationType.BitcoinAddress));
@@ -137,15 +147,16 @@ public class DestinationTypesTest
         foreach (var rail in DestinationTypes.TonTokenRails)
             Assert.True(DestinationTypes.IsSecretKeyAddress(rail.Type), rail.Type.ToString());
         Assert.True(DestinationTypes.IsSecretKeyAddress(DestinationType.UsdtTon));
+        Assert.True(DestinationTypes.IsSecretKeyAddress(DestinationType.EthEthereum));
         Assert.False(DestinationTypes.IsSecretKeyAddress(DestinationType.Bolt11));
         Assert.False(DestinationTypes.IsSecretKeyAddress(DestinationType.ArkAddress));
         Assert.False(DestinationTypes.IsSecretKeyAddress(DestinationType.SilentPayment));
     }
 
     [Fact]
-    public void DestinationType_HasEighteenMembers_AndNoUsdcTon()
+    public void DestinationType_HasNineteenMembers_AndNoUsdcTon()
     {
-        Assert.Equal(18, Enum.GetValues<DestinationType>().Length);
+        Assert.Equal(19, Enum.GetValues<DestinationType>().Length);
         Assert.Null(DestinationTypeConverter.TryParse("usdc_ton"));
     }
 
@@ -162,6 +173,7 @@ public class DestinationTypesTest
     [InlineData(DestinationType.UsdtTon, "usdt_ton")]
     [InlineData(DestinationType.UsdtSolana, "usdt_solana")]
     [InlineData(DestinationType.UsdcSolana, "usdc_solana")]
+    [InlineData(DestinationType.EthEthereum, "eth_ethereum")]
     public void StableTypes_SerializeToWireNames(DestinationType type, string wire)
     {
         Assert.Equal($"\"{wire}\"", System.Text.Json.JsonSerializer.Serialize(type));
