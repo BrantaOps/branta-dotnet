@@ -151,12 +151,14 @@ public class DestinationTypesTest
         Assert.False(DestinationTypes.IsSecretKeyAddress(DestinationType.Bolt11));
         Assert.False(DestinationTypes.IsSecretKeyAddress(DestinationType.ArkAddress));
         Assert.False(DestinationTypes.IsSecretKeyAddress(DestinationType.SilentPayment));
+        Assert.False(DestinationTypes.IsSecretKeyAddress(DestinationType.SparkInvoice));
     }
 
     [Fact]
-    public void DestinationType_HasNineteenMembers_AndNoUsdcTon()
+    public void DestinationType_HasTwentyMembers_AndNoUsdcTon()
     {
-        Assert.Equal(19, Enum.GetValues<DestinationType>().Length);
+        Assert.Equal(20, Enum.GetValues<DestinationType>().Length);
+        Assert.Equal(DestinationType.SparkInvoice, Enum.Parse<DestinationType>("SparkInvoice"));
         Assert.Null(DestinationTypeConverter.TryParse("usdc_ton"));
     }
 

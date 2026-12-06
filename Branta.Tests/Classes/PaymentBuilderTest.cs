@@ -40,6 +40,7 @@ public class PaymentBuilderTests
     [InlineData(DestinationType.Bolt11, "bolt11")]
     [InlineData(DestinationType.ArkAddress, "ark_address")]
     [InlineData(DestinationType.SilentPayment, "silent_payment")]
+    [InlineData(DestinationType.SparkInvoice, "spark_invoice")]
     [InlineData(DestinationType.UsdtPolygon, "usdt_polygon")]
     [InlineData(DestinationType.UsdcPolygon, "usdc_polygon")]
     [InlineData(DestinationType.UsdtBase, "usdt_base")]

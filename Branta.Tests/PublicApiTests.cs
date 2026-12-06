@@ -55,11 +55,12 @@ public class PublicApiTests
     }
 
     [Fact]
-    public void DestinationType_HasNineteenMembers_AndNoUsdcTon()
+    public void DestinationType_HasTwentyMembers_AndNoUsdcTon()
     {
-        Assert.Equal(19, Enum.GetValues<DestinationType>().Length);
+        Assert.Equal(20, Enum.GetValues<DestinationType>().Length);
         Assert.Equal(DestinationType.UsdtTon, Enum.Parse<DestinationType>("UsdtTon"));
         Assert.Equal(DestinationType.EthEthereum, Enum.Parse<DestinationType>("EthEthereum"));
+        Assert.Equal(DestinationType.SparkInvoice, Enum.Parse<DestinationType>("SparkInvoice"));
         Assert.Throws<ArgumentException>(() => Enum.Parse<DestinationType>("UsdcTon"));
         Assert.Null(DestinationTypeConverter.TryParse("usdc_ton"));
     }
