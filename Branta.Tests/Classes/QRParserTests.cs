@@ -585,6 +585,87 @@ public class QRParserTests
         }
     }
 
+    private sealed record SparkParseVector(string Name, string Input, string? Type, string Value);
+
+    // Shared by every Branta SDK. Each SDK keeps a copy and must agree on every vector.
+    private static List<SparkParseVector> SparkParseVectors()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "spark-invoices.json");
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        return document.RootElement.GetProperty("parse").EnumerateArray().Select(vector => new SparkParseVector(
+            vector.GetProperty("name").GetString()!,
+            vector.GetProperty("input").GetString()!,
+            vector.GetProperty("type").ValueKind == JsonValueKind.Null ? null : vector.GetProperty("type").GetString(),
+            vector.GetProperty("value").GetString()!)).ToList();
+    }
+
+    public static IEnumerable<object?[]> SparkInvoiceParseVectors() =>
+        SparkParseVectors().Select(vector => new object?[] { vector.Name, vector.Input, vector.Type, vector.Value });
+
+    [Fact]
+    public void QRParser_SparkInvoice_FixtureHasTheSharedVectors()
+    {
+        Assert.Equal(22, SparkParseVectors().Count);
+    }
+
+    [Theory]
+    [MemberData(nameof(SparkInvoiceParseVectors))]
+    public void QRParser_SparkInvoice_ParsesSharedVector(string name, string input, string? wireType, string value)
+    {
+        var result = new QRParser(input);
+
+        Assert.Equal(value, result.Destination);
+        Assert.Equal(wireType == null ? null : DestinationTypeConverter.TryParse(wireType), result.DestinationType);
+        // A Spark invoice is looked up from the value. It carries no Branta params and no secret-key address.
+        Assert.True(result.ExpectedSecretKeyTypes == null, name);
+        Assert.False(result.HasBrantaParams(), name);
+    }
+
+    private static string SparkInvoiceSample() => "spark1" + new string('q', 120);
+
+    [Theory]
+    [InlineData("lightning")]
+    [InlineData("ark")]
+    [InlineData("silent_payment")]
+    [InlineData("sp")]
+    public void QRParser_SparkInvoiceInDerivedParam_IsTypedByTheValue(string param)
+    {
+        var invoice = SparkInvoiceSample();
+        var result = new QRParser($"bitcoin:1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa?{param}={invoice}");
+
+        Assert.Equal(invoice, result.Destinations[1].Value);
+        Assert.Equal(DestinationType.SparkInvoice, result.Destinations[1].Type);
+        Assert.False(result.HasUnverifiableInstruction);
+    }
+
+    [Fact]
+    public void QRParser_LightningSchemeSparkInvoice_IsLookedUpFromTheValue()
+    {
+        var invoice = SparkInvoiceSample();
+        var result = new QRParser($"lightning:{invoice}");
+
+        Assert.Equal(invoice, result.Destination);
+        // The lightning scheme names only bolt11. The value's format selects spark_invoice at lookup.
+        Assert.Null(result.DestinationType);
+        Assert.Equal(DestinationType.SparkInvoice, invoice.GetDerivedKeyType());
+        Assert.False(result.HasUnverifiableInstruction);
+    }
+
+    [Fact]
+    public void QRParser_SparkParam_IsIgnored()
+    {
+        var invoice = SparkInvoiceSample();
+        var withAddress = new QRParser($"bitcoin:1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa?spark={invoice}");
+
+        Assert.Equal(new[] { "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa" }, withAddress.Destinations.Select(d => d.Value));
+        Assert.False(withAddress.HasUnverifiableInstruction);
+
+        var onlySpark = new QRParser($"bitcoin:?spark={invoice}");
+        Assert.Equal("", onlySpark.Destination);
+        Assert.DoesNotContain(onlySpark.Destinations, d => d.Value == invoice);
+        Assert.False(onlySpark.HasUnverifiableInstruction);
+    }
+
     private const string NativeEthRecipient = "0x278297528c32eCa01295B0d2135984d3442ec963";
 
     /// <summary>One vector from the native ETH list shared by every Branta SDK.</summary>

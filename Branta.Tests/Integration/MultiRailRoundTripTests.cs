@@ -277,6 +277,35 @@ public class MultiRailRoundTripTests
             (await _service.VerifyAsync($"bitcoin:{swapped}?branta_id={enc}&branta_secret={added.Secret}")).Status);
         Assert.Equal(VerifyStatus.Unknown, (await _service.VerifyAsync($"bitcoin:{address}")).Status);
     }
+
+    [LivePostFact]
+    public async Task Staging_SparkInvoiceRoundTrip()
+    {
+        // Long enough to be an invoice, with only Bech32 characters. b, i, o, and 1 are not in the set.
+        static string Invoice()
+        {
+            var uniq = Guid.NewGuid().ToString("N");
+            var suffix = string.Concat(uniq.Select(c => c is 'b' or 'i' or 'o' or '1' ? 'q' : c));
+            return "spark1" + new string('q', 100) + suffix;
+        }
+
+        var value = Invoice();
+        var added = await _service.AddPaymentAsync(new PaymentBuilder()
+            .AddDestination(value, DestinationType.SparkInvoice)
+            .SetTtl(180)
+            .Build());
+
+        Assert.Equal(DestinationType.SparkInvoice, added.Payment.Destinations[0].Type);
+        Assert.NotEqual(value, added.Payment.Destinations[0].Value);
+
+        var match = await _service.VerifyAsync(value);
+        Assert.Equal(VerifyStatus.Match, match.Status);
+        Assert.Equal(DestinationType.SparkInvoice, match.MatchedDestinations![0].Type);
+        Assert.Equal(value.ToLowerInvariant(), match.MatchedDestinations[0].Value.ToLowerInvariant());
+
+        // Different payable value → different derived lookup → unknown (not tampered).
+        Assert.Equal(VerifyStatus.Unknown, (await _service.VerifyAsync(Invoice())).Status);
+    }
 }
 
 internal sealed class LivePostTheoryAttribute : TheoryAttribute

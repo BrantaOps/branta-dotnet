@@ -131,6 +131,7 @@ internal class QRParser
         if (value.IsBolt11()) return DestinationKind.Bolt11;
         if (value.IsArk()) return DestinationKind.ArkAddress;
         if (value.IsSilentPayment()) return DestinationKind.SilentPayment;
+        if (value.IsSparkInvoice()) return DestinationKind.SparkInvoice;
         if (value.StartsWith('1') ||
             value.StartsWith('3') ||
             value.StartsWith("bc1", StringComparison.OrdinalIgnoreCase) ||

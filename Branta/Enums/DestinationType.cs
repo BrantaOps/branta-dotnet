@@ -65,6 +65,8 @@ public enum DestinationType
     ArkAddress,
     [JsonPropertyName("silent_payment")]
     SilentPayment,
+    [JsonPropertyName("spark_invoice")]
+    SparkInvoice,
     [JsonPropertyName("usdt_polygon")]
     UsdtPolygon,
     [JsonPropertyName("usdc_polygon")]

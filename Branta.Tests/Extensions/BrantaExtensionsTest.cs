@@ -134,6 +134,45 @@ public class BrantaExtensionsTest
     }
 
     [Fact]
+    public void GetDerivedKeyType_ReturnsSparkInvoice_ForSparkInvoice()
+    {
+        var invoice = "spark1p" + new string('q', 150);
+        Assert.Equal(DestinationType.SparkInvoice, invoice.GetDerivedKeyType());
+        Assert.Equal(DestinationType.SparkInvoice, invoice.ToUpperInvariant().GetDerivedKeyType());
+    }
+
+    [Fact]
+    public void GetDerivedKeyType_ReturnsNull_ForSparkAddress()
+    {
+        Assert.Null("spark1pgssyuuuhnrrdjswal5c3s3rafw9w3y5dd4cjy3duxlf7hjzkp0rqx6dj6mrhu".GetDerivedKeyType());
+    }
+
+    // IsSparkInvoice
+
+    [Fact]
+    public void IsSparkInvoice_AcceptsAllFiveNetworkPrefixes()
+    {
+        foreach (var prefix in new[] { "spark1", "sparkrt1", "sparkt1", "sparks1", "sparkl1" })
+            Assert.True((prefix + new string('q', 120)).IsSparkInvoice());
+    }
+
+    [Fact]
+    public void IsSparkInvoice_NeedsMoreThan100Characters()
+    {
+        Assert.False(("spark1" + new string('q', 94)).IsSparkInvoice());
+        Assert.True(("spark1" + new string('q', 95)).IsSparkInvoice());
+    }
+
+    [Fact]
+    public void IsSparkInvoice_RejectsCharactersOutsideBech32AndUnlistedPrefixes()
+    {
+        Assert.False(("spark1" + new string('q', 120) + "b").IsSparkInvoice());
+        Assert.False(("sparkx1" + new string('q', 120)).IsSparkInvoice());
+        Assert.False(("spark" + new string('q', 120)).IsSparkInvoice());
+        Assert.False("".IsSparkInvoice());
+    }
+
+    [Fact]
     public void GetDerivedKeyType_ReturnsNull_ForBitcoinAddress()
     {
         Assert.Null("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa".GetDerivedKeyType());

@@ -1,5 +1,6 @@
 ﻿using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Branta;
 
@@ -45,11 +46,26 @@ internal static class BrantaExtensions
         value.StartsWith("sp1", StringComparison.OrdinalIgnoreCase) ||
         value.StartsWith("tsp1", StringComparison.OrdinalIgnoreCase);
 
+    // One of the five Spark network prefixes, then only Bech32 characters. Letter case is ignored. Checksum and signature
+    // are the wallet's job, so they are not checked here.
+    private static readonly Regex SparkInvoicePattern = new(
+        "^spark(?:rt|t|s|l)?1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    // A Spark address is 68 to 70 characters and has no signature. The shortest signed invoice is well over 150.
+    private const int SparkInvoiceMinLength = 101;
+
+    /// <summary>A signed Spark invoice (sats or a Spark token). A Spark address, which is only an identity key, is not one.</summary>
+    public static bool IsSparkInvoice(this string value) =>
+        value.Length >= SparkInvoiceMinLength && SparkInvoicePattern.IsMatch(value);
+
+    /// <summary>bolt11, Ark, silent payments, and Spark invoices encrypt with a key derived from the value.</summary>
     public static DestinationType? GetDerivedKeyType(this string value)
     {
         if (value.IsBolt11()) return DestinationType.Bolt11;
         if (value.IsArk()) return DestinationType.ArkAddress;
         if (value.IsSilentPayment()) return DestinationType.SilentPayment;
+        if (value.IsSparkInvoice()) return DestinationType.SparkInvoice;
         return null;
     }
 
