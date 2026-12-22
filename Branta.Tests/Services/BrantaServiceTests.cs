@@ -289,8 +289,8 @@ public class BrantaServiceTests
 
         ExpectMatch(result);
         Assert.Single(result.MatchedDestinations!);
-        Assert.Equal(DestinationType.BitcoinAddress, result.MatchedDestinations[0].Type);
-        Assert.Equal(BitcoinAddress, result.MatchedDestinations[0].Value);
+        Assert.Equal(DestinationType.BitcoinAddress, result.MatchedDestinations![0].Type);
+        Assert.Equal(BitcoinAddress, result.MatchedDestinations![0].Value);
     }
 
     [Fact]
