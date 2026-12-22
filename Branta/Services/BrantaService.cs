@@ -499,12 +499,14 @@ public class BrantaService : IBrantaService
     /// </summary>
     private sealed class DefaultHttpClientFactory : IHttpClientFactory
     {
+        // BrantaClient enforces BrantaApiOptions.Timeout itself with a cancellation token, per service and per call, so
+        // this client's own limit is switched off. One client is enough for every service.
         private static readonly HttpClient Shared = new(new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(2)
         })
         {
-            Timeout = TimeSpan.FromSeconds(30)
+            Timeout = System.Threading.Timeout.InfiniteTimeSpan
         };
 
         public HttpClient CreateClient(string name) => Shared;

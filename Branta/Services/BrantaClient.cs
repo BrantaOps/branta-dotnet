@@ -5,13 +5,19 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
 
 namespace Branta;
 
 internal class BrantaClient(IHttpClientFactory httpClientFactory, IOptions<BrantaApiOptions> brantaApiOptions) : IBrantaClient
 {
     internal const string SdkHeaderName = "X-Branta-SDK";
+
+    /// <summary>
+    /// The named <see cref="HttpClient"/> the DI setup registers for Branta. Its own <c>Timeout</c> is infinite and
+    /// this class enforces <see cref="BrantaApiOptions.Timeout"/> with a cancellation token, so no other
+    /// <see cref="HttpClient"/> in the host app is affected by the setting.
+    /// </summary>
+    internal const string HttpClientName = "Branta";
 
     // dotnet/<major>.<minor>.<build>, read from the assembly so it follows <AssemblyVersion> in Branta.csproj.
     internal static readonly string SdkHeaderValue = BuildSdkHeaderValue();
@@ -22,33 +28,21 @@ internal class BrantaClient(IHttpClientFactory httpClientFactory, IOptions<Brant
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { SuppressChildPlatformOnWrite } }
     };
-
-    // The wire carries `brand` only. `child_platform` is read from responses (the deprecated alias) and never written.
-    private static void SuppressChildPlatformOnWrite(JsonTypeInfo typeInfo)
-    {
-        if (typeInfo.Type != typeof(Payment)) return;
-
-        foreach (var property in typeInfo.Properties)
-        {
-            if (property.Name == "child_platform")
-            {
-                property.ShouldSerialize = static (_, _) => false;
-            }
-        }
-    }
 
     public async Task<List<Payment>> GetPaymentsAsync(string destinationValue, BrantaApiOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var httpClient = httpClientFactory.CreateClient();
+        var httpClient = httpClientFactory.CreateClient(HttpClientName);
         var baseUri = _defaultOptions.GetUri(options);
         var url = new Uri(baseUri, $"/v2/payments/{Uri.EscapeDataString(destinationValue)}");
+
+        using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutSource.CancelAfter(_defaultOptions.GetTimeout());
 
         HttpResponseMessage response;
         try
         {
-            response = await httpClient.GetAsync(url, cancellationToken);
+            response = await httpClient.GetAsync(url, timeoutSource.Token);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -113,10 +107,15 @@ internal class BrantaClient(IHttpClientFactory httpClientFactory, IOptions<Brant
 
     public async Task<Payment?> PostPaymentAsync(Payment payment, BrantaApiOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var httpClient = httpClientFactory.CreateClient();
+        var httpClient = httpClientFactory.CreateClient(HttpClientName);
         var baseUri = _defaultOptions.GetUri(options);
         var apiKey = _defaultOptions.GetApiKey(options)
             ?? throw new BrantaPaymentException("Unauthorized");
+        var wrongEnvironment = _defaultOptions.CheckApiKeyEnvironment(options, apiKey);
+        if (wrongEnvironment != null)
+        {
+            throw wrongEnvironment;
+        }
 
         var json = JsonSerializer.Serialize(payment, _jsonOptions);
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, "/v2/payments"))
@@ -127,7 +126,7 @@ internal class BrantaClient(IHttpClientFactory httpClientFactory, IOptions<Brant
         request.Headers.Add(SdkHeaderName, SdkHeaderValue);
         SetHmacHeaders(request, json, baseUri, options);
 
-        using var response = await httpClient.SendAsync(request, cancellationToken);
+        using var response = await SendWithTimeoutAsync(httpClient, request, cancellationToken);
 
         if (!response.IsSuccessStatusCode)
         {
@@ -146,17 +145,41 @@ internal class BrantaClient(IHttpClientFactory httpClientFactory, IOptions<Brant
 
     public async Task<bool> IsApiKeyValidAsync(BrantaApiOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var httpClient = httpClientFactory.CreateClient();
+        var httpClient = httpClientFactory.CreateClient(HttpClientName);
         var baseUri = _defaultOptions.GetUri(options);
         var apiKey = _defaultOptions.GetApiKey(options)
             ?? throw new BrantaPaymentException("Unauthorized");
+        // A key for another environment is not valid here. Say so without a request.
+        if (_defaultOptions.CheckApiKeyEnvironment(options, apiKey) != null)
+        {
+            return false;
+        }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, "/v2/api-keys/health-check"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
-        using var response = await httpClient.SendAsync(request, cancellationToken);
+        using var response = await SendWithTimeoutAsync(httpClient, request, cancellationToken);
         await DrainAsync(response, cancellationToken);
         return response.IsSuccessStatusCode;
+    }
+
+    // Sends with the service's wall-clock limit. A caller cancel is rethrown as is. A limit that runs out, whether it is
+    // ours or the HttpClient's own, is a BrantaPaymentException because a post cannot be reported as a status.
+    private async Task<HttpResponseMessage> SendWithTimeoutAsync(
+        HttpClient httpClient, HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var timeout = _defaultOptions.GetTimeout();
+        using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutSource.CancelAfter(timeout);
+
+        try
+        {
+            return await httpClient.SendAsync(request, timeoutSource.Token);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new BrantaPaymentException($"Request timed out after {timeout.TotalSeconds:0.###} seconds.", ex);
+        }
     }
 
     private static string BuildSdkHeaderValue()

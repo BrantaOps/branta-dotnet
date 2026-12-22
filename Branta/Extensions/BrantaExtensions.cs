@@ -6,12 +6,31 @@ namespace Branta;
 
 internal static class BrantaExtensions
 {
+    /// <summary>Wall-clock limit for each HTTP call when <see cref="BrantaApiOptions.Timeout"/> is not set.</summary>
+    internal static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+
+    // The longest limit that HttpClient.Timeout and CancellationTokenSource.CancelAfter both accept.
+    private static readonly TimeSpan MaxTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
+
+    internal const string LiveKeyPrefix = "branta_live_";
+    internal const string StagingKeyPrefix = "branta_staging_";
+    internal const string DevKeyPrefix = "branta_dev_";
+
     public static string GetUrl(this BrantaEnvironment environment) => environment switch
     {
-        BrantaEnvironment.Staging => "https://staging.guardrail.branta.pro",
-        BrantaEnvironment.Production => "https://guardrail.branta.pro",
+        BrantaEnvironment.Staging => "https://api.staging.branta.pro",
+        BrantaEnvironment.Production => "https://api.branta.pro",
         BrantaEnvironment.Localhost => "http://localhost:3000",
         _ => throw new ArgumentException($"No URL defined for {environment}")
+    };
+
+    /// <summary>The name used for the environment in the wrong-environment message.</summary>
+    public static string GetLabel(this BrantaEnvironment environment) => environment switch
+    {
+        BrantaEnvironment.Staging => "Staging",
+        BrantaEnvironment.Production => "Production",
+        BrantaEnvironment.Localhost => "Localhost",
+        _ => throw new ArgumentException($"No label defined for {environment}")
     };
 
     public static Uri GetUri(this BrantaApiOptions? defaultOptions, BrantaApiOptions? overrideOptions)
@@ -20,11 +39,50 @@ internal static class BrantaExtensions
     }
 
     public static string GetBaseUrl(this BrantaApiOptions? defaultOptions, BrantaApiOptions? overrideOptions)
-    {
-        var environment = overrideOptions?.Environment ?? defaultOptions?.Environment
-            ?? throw new Exception("Branta: Environment is a required option.");
+        => defaultOptions.GetEnvironment(overrideOptions).GetUrl();
 
-        return environment.GetUrl();
+    /// <summary>The environment a call goes to. A per-call environment wins, then the default, then staging.</summary>
+    public static BrantaEnvironment GetEnvironment(this BrantaApiOptions? defaultOptions, BrantaApiOptions? overrideOptions)
+        => overrideOptions?.Environment ?? defaultOptions?.Environment ?? BrantaEnvironment.Staging;
+
+    /// <summary>
+    /// The HTTP limit in effect: <see cref="BrantaApiOptions.Timeout"/> when it is positive, otherwise 30 seconds.
+    /// A limit longer than the HTTP stack accepts (about 24.8 days) is capped at that.
+    /// </summary>
+    public static TimeSpan GetTimeout(this BrantaApiOptions? options)
+    {
+        var timeout = options?.Timeout;
+        if (timeout is null || timeout.Value <= TimeSpan.Zero) return DefaultTimeout;
+        return timeout.Value > MaxTimeout ? MaxTimeout : timeout.Value;
+    }
+
+    /// <summary>
+    /// The environment an API key was issued for, from its prefix (ordinal, so case matters).
+    /// Null for a key with no recognized prefix, which includes every key issued before prefixes existed.
+    /// </summary>
+    public static BrantaEnvironment? GetKeyEnvironment(this string apiKey)
+    {
+        if (apiKey.StartsWith(LiveKeyPrefix, StringComparison.Ordinal)) return BrantaEnvironment.Production;
+        if (apiKey.StartsWith(StagingKeyPrefix, StringComparison.Ordinal)) return BrantaEnvironment.Staging;
+        if (apiKey.StartsWith(DevKeyPrefix, StringComparison.Ordinal)) return BrantaEnvironment.Localhost;
+        return null;
+    }
+
+    /// <summary>
+    /// The error for a prefixed key that was issued for another environment than the call goes to, or null.
+    /// The message names both environments and never contains the key.
+    /// </summary>
+    public static BrantaPaymentException? CheckApiKeyEnvironment(
+        this BrantaApiOptions? defaultOptions, BrantaApiOptions? overrideOptions, string apiKey)
+    {
+        var keyEnvironment = apiKey.GetKeyEnvironment();
+        var environment = defaultOptions.GetEnvironment(overrideOptions);
+        if (keyEnvironment is null || keyEnvironment == environment) return null;
+
+        var label = environment.GetLabel();
+        return new BrantaPaymentException(
+            $"This API key was issued for {keyEnvironment.Value.GetLabel()} but the SDK is set to {label}. Use a {label} key, or change the environment.",
+            BrantaPaymentErrorReason.ApiKeyWrongEnvironment);
     }
 
     public static string? GetApiKey(this BrantaApiOptions? defaultOptions, BrantaApiOptions? overrideOptions)

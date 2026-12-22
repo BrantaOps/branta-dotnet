@@ -73,9 +73,6 @@ public class BrandLookupTests
 
         // A lookup carries the brand as the platform, never as a separate brand.
         Assert.Null(payment.Brand);
-#pragma warning disable CS0618
-        Assert.Null(payment.ChildPlatform);
-#pragma warning restore CS0618
         var matched = Assert.Single(result.MatchedDestinations!);
         Assert.Equal("bc1qgw3dzmhnyvcswc9r0v0z0ajtp8ulm4nuyeahwr", matched.Value);
     }

@@ -59,12 +59,6 @@ public class PaymentBuilder
         return this;
     }
 
-    [Obsolete("Use SetBrand")]
-    public PaymentBuilder SetChildPlatform(string name, string? logoUrl = null, string? logoLightUrl = null)
-    {
-        return SetBrand(name, logoUrl, logoLightUrl);
-    }
-
     public PaymentBuilder SetBtcPayServerPluginVersion(string version)
     {
         payment.BtcPayServerPluginVersion = version;
