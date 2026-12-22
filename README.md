@@ -66,6 +66,38 @@ var payment = new PaymentBuilder()
     .Build();
 ```
 
+### API key and environment
+
+A key starts with the environment that issued it: `branta_live_` (Production), `branta_staging_` (Staging), `branta_dev_` (Localhost). If it does not match `Environment`, `AddPaymentAsync` throws before sending anything, and `IsApiKeyValidAsync` returns `false`.
+
+```csharp
+try
+{
+    await service.AddPaymentAsync(payment);
+}
+catch (BrantaPaymentException ex) when (ex.Reason == BrantaPaymentErrorReason.ApiKeyWrongEnvironment)
+{
+    // "This API key was issued for Production but the SDK is set to Staging. ..."
+    // ex.ReasonCode is "api_key_wrong_environment", the same in every Branta SDK.
+}
+```
+
+A key with no prefix is not checked. An unset `Environment` is staging.
+
+### Timeout
+
+Each HTTP call times out after 30 seconds. Set another limit with `Timeout` in the options you build the service with:
+
+```csharp
+var service = new BrantaService(new BrantaApiOptions
+{
+    Environment = BrantaEnvironment.Production,
+    Timeout = TimeSpan.FromSeconds(10),
+});
+```
+
+`null`, zero, or negative means 30 seconds. A lookup that times out is `Incomplete`. A post that times out throws `BrantaPaymentException`. `Timeout` is not read from a per-call `BrantaApiOptions`. To limit one call, pass a `CancellationToken`.
+
 ### HMAC signing
 
 Create a Secret in Guardrail and set it as `HmacSecret`. The service signs each `AddPaymentAsync`. Keep it server-side. See [HMAC signing](https://developer.branta.pro/setup/receive/hmac-signing).
@@ -80,5 +112,13 @@ var service = new BrantaService(new BrantaApiOptions
 ```
 
 ASP.NET: `services.ConfigureBrantaServices(options)` registers `IBrantaService`.
+
+## Upgrading from 4.x
+
+- Use a key that matches the environment.
+- Replace `SetChildPlatform` with `SetBrand`, and `payment.ChildPlatform` with `payment.Brand`.
+- Hosts are now `api.branta.pro` and `api.staging.branta.pro`. Set `Environment` and do not hard-code a host.
+
+New and optional: `Timeout` in `BrantaApiOptions`.
 
 [Changelog](CHANGELOG.md)

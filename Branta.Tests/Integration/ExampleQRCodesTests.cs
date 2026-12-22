@@ -474,7 +474,7 @@ public class StagingBrandExampleQRCodeTests
         Assert.Equal(VerifyStatus.Match, result.Status);
         var payment = Assert.Single(result.Payments!);
         Assert.Equal("Acme Coffee", payment.Platform);
-        Assert.StartsWith("https://staging.guardrail.branta.pro/", payment.PlatformLogoUrl);
+        Assert.StartsWith("https://api.staging.branta.pro/", payment.PlatformLogoUrl);
         Assert.Null(payment.PlatformLogoLightUrl);
         Assert.Equal("Branta", payment.ParentPlatform?.Name);
     }

@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-22
+
+### Changed
+- **Breaking:** `BrantaEnvironment` hosts. Production is `https://api.branta.pro` and staging is `https://api.staging.branta.pro`. They were `https://guardrail.branta.pro` and `https://staging.guardrail.branta.pro`. Localhost is unchanged. `VerifyUrl` and the logo-domain check use the new hosts.
+- **Breaking:** an API key issued for one environment is rejected in another, before any request. A key is `branta_live_…` (Production), `branta_staging_…` (Staging), or `branta_dev_…` (Localhost). The match is case-sensitive. If the prefix does not match the environment the call goes to (a per-call `Environment` wins, then the one the service was built with, then staging), `AddPaymentAsync` throws a `BrantaPaymentException` whose `Reason` is `BrantaPaymentErrorReason.ApiKeyWrongEnvironment` (`ReasonCode` `api_key_wrong_environment`), and `IsApiKeyValidAsync` returns `false`. The message never contains the key. A key with no prefix, issued before prefixes existed, is not checked. A missing key is still `Unauthorized`. `VerifyAsync` sends no key and is unchanged.
+- An unset `Environment` is now staging, as in the other Branta SDKs. It used to throw `Branta: Environment is a required option.` on the first call.
+
+### Added
+- `BrantaPaymentException.Reason` (a `BrantaPaymentErrorReason?`) and `BrantaPaymentException.ReasonCode`. They are `null` except for `ApiKeyWrongEnvironment`. `new BrantaPaymentException(message)` still compiles.
+- `BrantaApiOptions.Timeout`, a `TimeSpan?`: the wall-clock limit for each HTTP call. The default is still 30 seconds, and `null`, zero, or negative means the default. A value over about 24.8 days is capped at that. It is read from the options you build the service with (including `ConfigureBrantaServices`), not from a per-call `BrantaApiOptions`. A lookup that times out is `Incomplete`. A post, or `IsApiKeyValidAsync`, that times out throws a `BrantaPaymentException` (with the cancellation as its `InnerException`). A canceled `CancellationToken` is still rethrown as `OperationCanceledException`.
+
+### Removed
+- **Breaking:** `PaymentBuilder.SetChildPlatform` and `Payment.ChildPlatform`, deprecated since `brand` was added in 4.5.0. Use `SetBrand` and `Payment.Brand`.
+- The SDK no longer reads `child_platform` from a response. Only `brand` is read. A response that still carries `child_platform` has it ignored, so it is not exposed on `Payment` and its logo URLs are not checked. The SDK has not sent `child_platform` since 4.5.0.
+
+### Upgrading from 4.x
+- Use a key that matches the environment, or change the environment. Check `BrantaPaymentException.Reason` for `ApiKeyWrongEnvironment` to tell this apart from other failures.
+- Replace `SetChildPlatform(...)` with `SetBrand(...)`, and `payment.ChildPlatform` with `payment.Brand`.
+- Stop pinning the old `guardrail.branta.pro` hosts. Set `Environment` and the SDK picks the host. If you allow-list outbound hosts, add `api.branta.pro` and `api.staging.branta.pro`. The old hosts keep serving the API, so an older SDK version keeps working.
+- Raise the package reference to `5.0.0`.
+
 ## [4.8.0] - 2026-12-07
 
 ### Added

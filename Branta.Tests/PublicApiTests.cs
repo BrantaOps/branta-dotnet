@@ -13,6 +13,7 @@ public class PublicApiTests
         "Branta.AddPaymentResult",
         "Branta.BrantaApiOptions",
         "Branta.BrantaEnvironment",
+        "Branta.BrantaPaymentErrorReason",
         "Branta.BrantaPaymentException",
         "Branta.BrantaService",
         "Branta.Destination",
@@ -110,7 +111,7 @@ public class PublicApiTests
     }
 
     [Fact]
-    public void Brand_IsPublic_AndChildPlatformIsObsolete()
+    public void Brand_IsPublic_AndChildPlatformIsGone()
     {
         var builder = typeof(PaymentBuilder);
         var setBrand = builder.GetMethod("SetBrand", [typeof(string), typeof(string), typeof(string)]);
@@ -118,24 +119,29 @@ public class PublicApiTests
         Assert.Equal(typeof(PaymentBuilder), setBrand!.ReturnType);
         Assert.Null(setBrand.GetCustomAttribute<ObsoleteAttribute>());
 
-        var setChild = builder.GetMethod("SetChildPlatform", [typeof(string), typeof(string), typeof(string)]);
-        Assert.NotNull(setChild);
-        var methodObsolete = setChild!.GetCustomAttribute<ObsoleteAttribute>();
-        Assert.NotNull(methodObsolete);
-        Assert.Equal("Use SetBrand", methodObsolete!.Message);
-        Assert.False(methodObsolete.IsError);
-
         var brand = typeof(Payment).GetProperty("Brand");
         Assert.NotNull(brand);
         Assert.Equal(typeof(Platform), brand!.PropertyType);
         Assert.Null(brand.GetCustomAttribute<ObsoleteAttribute>());
 
-        var child = typeof(Payment).GetProperty("ChildPlatform");
-        Assert.NotNull(child);
-        Assert.Equal(typeof(Platform), child!.PropertyType);
-        var propObsolete = child.GetCustomAttribute<ObsoleteAttribute>();
-        Assert.NotNull(propObsolete);
-        Assert.Equal("Use Brand", propObsolete!.Message);
-        Assert.False(propObsolete.IsError);
+        Assert.Null(builder.GetMethod("SetChildPlatform"));
+        Assert.Null(typeof(Payment).GetProperty("ChildPlatform"));
+        Assert.DoesNotContain(
+            typeof(Payment).GetMembers(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
+            m => m.Name.Contains("ChildPlatform", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ReasonAndTimeout_AreOnThePublicSurface()
+    {
+        var timeout = typeof(BrantaApiOptions).GetProperty("Timeout");
+        Assert.NotNull(timeout);
+        Assert.Equal(typeof(TimeSpan?), timeout!.PropertyType);
+
+        var reason = typeof(BrantaPaymentException).GetProperty("Reason");
+        Assert.NotNull(reason);
+        Assert.Equal(typeof(BrantaPaymentErrorReason?), reason!.PropertyType);
+        Assert.Equal(typeof(string), typeof(BrantaPaymentException).GetProperty("ReasonCode")!.PropertyType);
+        Assert.Equal(["ApiKeyWrongEnvironment"], Enum.GetNames<BrantaPaymentErrorReason>());
     }
 }

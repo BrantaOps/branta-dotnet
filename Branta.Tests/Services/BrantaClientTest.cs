@@ -58,6 +58,23 @@ public class BrantaClientTest
         return match.Groups[1].Value;
     }
 
+    [Fact]
+    public void ProjectVersion_IsTheNewestChangelogRelease()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "CHANGELOG.md")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.NotNull(dir);
+        var changelog = File.ReadAllText(Path.Combine(dir!.FullName, "CHANGELOG.md"));
+        var match = System.Text.RegularExpressions.Regex.Match(changelog, @"^## \[(\d+\.\d+\.\d+)\]", System.Text.RegularExpressions.RegexOptions.Multiline);
+
+        Assert.True(match.Success);
+        Assert.Equal(match.Groups[1].Value, ProjectVersion());
+        Assert.Equal("5.0.0", ProjectVersion());
+    }
+
     private static BrantaClient CreateClient(HttpMessageHandler handler)
     {
         var factoryMock = new Mock<IHttpClientFactory>();
@@ -130,7 +147,7 @@ public class BrantaClientTest
     [Fact]
     public async Task GetPaymentsAsync_MismatchedBrandLogoUrl_Throws()
     {
-        var json = $$"""[{"destinations": {{Destinations}}, "child_platform": {"logo_url": "{{OtherOrigin}}/evil.png"} }]""";
+        var json = $$"""[{"destinations": {{Destinations}}, "brand": {"logo_url": "{{OtherOrigin}}/evil.png"} }]""";
         var client = CreateClient(json);
 
         var ex = await Assert.ThrowsAsync<BrantaPaymentException>(() => client.GetPaymentsAsync("value"));
@@ -140,7 +157,7 @@ public class BrantaClientTest
     [Fact]
     public async Task GetPaymentsAsync_MismatchedBrandLogoLightUrl_Throws()
     {
-        var json = $$"""[{"destinations": {{Destinations}}, "child_platform": {"logo_light_url": "{{OtherOrigin}}/evil.png"} }]""";
+        var json = $$"""[{"destinations": {{Destinations}}, "brand": {"logo_light_url": "{{OtherOrigin}}/evil.png"} }]""";
         var client = CreateClient(json);
 
         var ex = await Assert.ThrowsAsync<BrantaPaymentException>(() => client.GetPaymentsAsync("value"));
@@ -157,7 +174,7 @@ public class BrantaClientTest
                 "platform_logo_url": "{{SameOrigin}}/a.png",
                 "platform_logo_light_url": "{{SameOrigin}}/b.png",
                 "parent_platform": {"logo_url": "{{SameOrigin}}/c.png", "logo_light_url": "{{SameOrigin}}/d.png"},
-                "child_platform": {"logo_url": "{{SameOrigin}}/e.png"}
+                "brand": {"logo_url": "{{SameOrigin}}/e.png"}
             },
             { "destinations": {{Destinations}} }
         ]
@@ -378,49 +395,6 @@ public class BrantaClientTest
         Assert.False(doc.RootElement.TryGetProperty("child_platform", out _));
     }
 
-#pragma warning disable CS0618 // Deprecated child platform aliases under test.
-    [Fact]
-    public async Task PostPaymentAsync_SetChildPlatform_SendsSameBodyAsSetBrand()
-    {
-        var viaBrand = new PaymentBuilder().AddDestination("d").SetBrand("Acme", "https://a/x.png", "https://a/y.png").Build();
-        var viaAlias = new PaymentBuilder().AddDestination("d").SetChildPlatform("Acme", "https://a/x.png", "https://a/y.png").Build();
-        viaBrand.Destinations[0].Id = viaAlias.Destinations[0].Id = "id";
-
-        var brandBody = await PostBodyAsync(viaBrand);
-        var aliasBody = await PostBodyAsync(viaAlias);
-
-        Assert.Equal(brandBody, aliasBody);
-        Assert.DoesNotContain("child_platform", aliasBody);
-    }
-
-    [Fact]
-    public async Task PostPaymentAsync_OnlyDeprecatedChildPlatformProperty_SerializesAsBrand()
-    {
-        var payment = NewPayment();
-        payment.ChildPlatform = new Platform { Name = "Acme", LogoUrl = "https://a/x.png", LogoLightUrl = "https://a/y.png" };
-
-        var body = await PostBodyAsync(payment);
-
-        using var doc = System.Text.Json.JsonDocument.Parse(body);
-        Assert.Equal(AcmeBrandJson, doc.RootElement.GetProperty("brand").GetRawText());
-        Assert.DoesNotContain("child_platform", body);
-    }
-
-    [Fact]
-    public async Task PostPaymentAsync_BothBrandAndChildPlatform_BrandWins()
-    {
-        var payment = NewPayment();
-        payment.ChildPlatform = new Platform { Name = "Old" };
-        payment.Brand = new Platform { Name = "New" };
-
-        var body = await PostBodyAsync(payment);
-
-        using var doc = System.Text.Json.JsonDocument.Parse(body);
-        Assert.Equal("""{"name":"New"}""", doc.RootElement.GetProperty("brand").GetRawText());
-        Assert.DoesNotContain("child_platform", body);
-        Assert.DoesNotContain("Old", body);
-    }
-
     [Fact]
     public async Task PostPaymentAsync_NoBrand_OmitsBothKeys()
     {
@@ -442,7 +416,7 @@ public class BrantaClientTest
     }
 
     [Fact]
-    public async Task GetPaymentsAsync_BrandKey_PopulatesBrandAndMirrorsChildPlatform()
+    public async Task GetPaymentsAsync_BrandKey_PopulatesBrand()
     {
         var client = CreateClient($$$"""[{"destinations": {{{Destinations}}}, "brand": {"name": "Acme", "logo_url": "{{{SameOrigin}}}/a.png"} }]""");
 
@@ -450,54 +424,49 @@ public class BrantaClientTest
 
         Assert.Equal("Acme", payment.Brand!.Name);
         Assert.Equal($"{SameOrigin}/a.png", payment.Brand.LogoUrl);
-        Assert.Equal("Acme", payment.ChildPlatform!.Name);
-        Assert.Equal($"{SameOrigin}/a.png", payment.ChildPlatform.LogoUrl);
     }
 
     [Fact]
-    public async Task GetPaymentsAsync_ChildPlatformKey_PopulatesBrandAndChildPlatform()
+    public async Task GetPaymentsAsync_ChildPlatformKey_IsIgnored()
     {
         var client = CreateClient($$$"""[{"destinations": {{{Destinations}}}, "child_platform": {"name": "Acme", "logo_light_url": "{{{SameOrigin}}}/b.png"} }]""");
 
         var payment = Assert.Single(await client.GetPaymentsAsync("value"));
 
-        Assert.Equal("Acme", payment.Brand!.Name);
-        Assert.Equal($"{SameOrigin}/b.png", payment.Brand.LogoLightUrl);
-        Assert.Equal("Acme", payment.ChildPlatform!.Name);
+        Assert.Null(payment.Brand);
     }
 
     [Fact]
-    public async Task GetPaymentsAsync_BothKeys_BrandWins()
+    public async Task GetPaymentsAsync_BothKeys_ReadsBrandOnly()
     {
         var client = CreateClient($$$"""[{"destinations": {{{Destinations}}}, "child_platform": {"name": "Old"}, "brand": {"name": "New"} }]""");
 
         var payment = Assert.Single(await client.GetPaymentsAsync("value"));
 
         Assert.Equal("New", payment.Brand!.Name);
-        Assert.Equal("New", payment.ChildPlatform!.Name);
     }
 
     [Fact]
-    public async Task GetPaymentsAsync_NoBrandKeys_BothNull()
+    public async Task GetPaymentsAsync_NoBrandKeys_BrandIsNull()
     {
         var client = CreateClient($$"""[{"destinations": {{Destinations}} }]""");
 
         var payment = Assert.Single(await client.GetPaymentsAsync("value"));
 
         Assert.Null(payment.Brand);
-        Assert.Null(payment.ChildPlatform);
     }
 
     [Fact]
-    public async Task GetPaymentsAsync_ChildPlatformKeyWithMismatchedLogo_Throws()
+    public async Task GetPaymentsAsync_ChildPlatformKeyWithOtherOriginLogo_IsNotChecked()
     {
-        var json = $$"""[{"destinations": {{Destinations}}, "child_platform": {"logo_url": "{{OtherOrigin}}/evil.png"} }]""";
+        // child_platform is not read, so its logo urls are not checked either.
+        var json = $$"""[{"destinations": {{Destinations}}, "child_platform": {"logo_url": "{{OtherOrigin}}/evil.png", "logo_light_url": "{{OtherOrigin}}/evil.png"} }]""";
         var client = CreateClient(json);
 
-        var ex = await Assert.ThrowsAsync<BrantaPaymentException>(() => client.GetPaymentsAsync("value"));
-        Assert.Contains("brand.logoUrl", ex.Message);
+        var payment = Assert.Single(await client.GetPaymentsAsync("value"));
+
+        Assert.Null(payment.Brand);
     }
-#pragma warning restore CS0618
 
     [Fact]
     public async Task GetPaymentsAsync_DoesNotSendSdkHeader()

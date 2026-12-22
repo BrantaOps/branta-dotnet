@@ -7,7 +7,7 @@ public static class BrantaServiceCollectionExtensions
     public static IServiceCollection ConfigureBrantaServices(this IServiceCollection services, BrantaApiOptions defaultOptions)
     {
         services.ConfigureHttpClientDefaults(builder =>
-            builder.ConfigureHttpClient(client => client.Timeout = TimeSpan.FromSeconds(30)));
+            builder.ConfigureHttpClient(client => client.Timeout = defaultOptions.GetTimeout()));
         services.AddHttpClient();
         services.AddSingleton(Microsoft.Extensions.Options.Options.Create(defaultOptions));
         services.AddScoped<IBrantaService>(sp => new BrantaService(

@@ -16,13 +16,13 @@ public class BrantaExtensionsTest
     [Fact]
     public void GetUrl_Production()
     {
-        Assert.Equal("https://guardrail.branta.pro", BrantaEnvironment.Production.GetUrl());
+        Assert.Equal("https://api.branta.pro", BrantaEnvironment.Production.GetUrl());
     }
 
     [Fact]
     public void GetUrl_Staging()
     {
-        Assert.Equal("https://staging.guardrail.branta.pro", BrantaEnvironment.Staging.GetUrl());
+        Assert.Equal("https://api.staging.branta.pro", BrantaEnvironment.Staging.GetUrl());
     }
 
     // IsBolt11
