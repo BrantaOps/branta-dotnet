@@ -12,6 +12,13 @@ internal class BrantaClient(IHttpClientFactory httpClientFactory, IOptions<Brant
 {
     internal const string SdkHeaderName = "X-Branta-SDK";
 
+    /// <summary>
+    /// The named <see cref="HttpClient"/> the DI setup registers for Branta. Its own <c>Timeout</c> is infinite and
+    /// this class enforces <see cref="BrantaApiOptions.Timeout"/> with a cancellation token, so no other
+    /// <see cref="HttpClient"/> in the host app is affected by the setting.
+    /// </summary>
+    internal const string HttpClientName = "Branta";
+
     // dotnet/<major>.<minor>.<build>, read from the assembly so it follows <AssemblyVersion> in Branta.csproj.
     internal static readonly string SdkHeaderValue = BuildSdkHeaderValue();
 
@@ -25,7 +32,7 @@ internal class BrantaClient(IHttpClientFactory httpClientFactory, IOptions<Brant
 
     public async Task<List<Payment>> GetPaymentsAsync(string destinationValue, BrantaApiOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var httpClient = httpClientFactory.CreateClient();
+        var httpClient = httpClientFactory.CreateClient(HttpClientName);
         var baseUri = _defaultOptions.GetUri(options);
         var url = new Uri(baseUri, $"/v2/payments/{Uri.EscapeDataString(destinationValue)}");
 
@@ -100,7 +107,7 @@ internal class BrantaClient(IHttpClientFactory httpClientFactory, IOptions<Brant
 
     public async Task<Payment?> PostPaymentAsync(Payment payment, BrantaApiOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var httpClient = httpClientFactory.CreateClient();
+        var httpClient = httpClientFactory.CreateClient(HttpClientName);
         var baseUri = _defaultOptions.GetUri(options);
         var apiKey = _defaultOptions.GetApiKey(options)
             ?? throw new BrantaPaymentException("Unauthorized");
@@ -138,7 +145,7 @@ internal class BrantaClient(IHttpClientFactory httpClientFactory, IOptions<Brant
 
     public async Task<bool> IsApiKeyValidAsync(BrantaApiOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var httpClient = httpClientFactory.CreateClient();
+        var httpClient = httpClientFactory.CreateClient(HttpClientName);
         var baseUri = _defaultOptions.GetUri(options);
         var apiKey = _defaultOptions.GetApiKey(options)
             ?? throw new BrantaPaymentException("Unauthorized");

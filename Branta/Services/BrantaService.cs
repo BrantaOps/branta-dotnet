@@ -16,7 +16,7 @@ public class BrantaService : IBrantaService
     }
 
     public BrantaService(BrantaApiOptions options)
-        : this(options, new DefaultHttpClientFactory(options.GetTimeout()))
+        : this(options, new DefaultHttpClientFactory())
     {
     }
 
@@ -497,21 +497,19 @@ public class BrantaService : IBrantaService
     /// client's BaseAddress or DefaultRequestHeaders — BrantaClient uses absolute URIs
     /// and per-request Authorization instead.
     /// </summary>
-    private sealed class DefaultHttpClientFactory(TimeSpan timeout) : IHttpClientFactory
+    private sealed class DefaultHttpClientFactory : IHttpClientFactory
     {
-        // One handler (and its connection pool) for every service. Each service has its own HttpClient so that
-        // BrantaApiOptions.Timeout applies to that service alone.
-        private static readonly SocketsHttpHandler SharedHandler = new()
+        // BrantaClient enforces BrantaApiOptions.Timeout itself with a cancellation token, per service and per call, so
+        // this client's own limit is switched off. One client is enough for every service.
+        private static readonly HttpClient Shared = new(new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(2)
-        };
-
-        private readonly HttpClient _client = new(SharedHandler, disposeHandler: false)
+        })
         {
-            Timeout = timeout
+            Timeout = System.Threading.Timeout.InfiniteTimeSpan
         };
 
-        public HttpClient CreateClient(string name) => _client;
+        public HttpClient CreateClient(string name) => Shared;
     }
 }
 

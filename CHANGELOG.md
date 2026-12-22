@@ -15,7 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - `BrantaPaymentException.Reason` (a `BrantaPaymentErrorReason?`) and `BrantaPaymentException.ReasonCode`. They are `null` except for `ApiKeyWrongEnvironment`. `new BrantaPaymentException(message)` still compiles.
-- `BrantaApiOptions.Timeout`, a `TimeSpan?`: the wall-clock limit for each HTTP call. The default is still 30 seconds, and `null`, zero, or negative means the default. A value over about 24.8 days is capped at that. It is read from the options you build the service with (including `ConfigureBrantaServices`), not from a per-call `BrantaApiOptions`. A lookup that times out is `Incomplete`. A post, or `IsApiKeyValidAsync`, that times out throws a `BrantaPaymentException` (with the cancellation as its `InnerException`). A canceled `CancellationToken` is still rethrown as `OperationCanceledException`.
+- `BrantaApiOptions.Timeout`, a `TimeSpan?`: the wall-clock limit for each HTTP call. The default is still 30 seconds, and `null`, zero, or negative means the default. A value over about 24.8 days is capped at that. It is read from the options you build the service with (including `ConfigureBrantaServices`), not from a per-call `BrantaApiOptions`, and it applies to Branta's calls only. A lookup that times out is `Incomplete`. A post, or `IsApiKeyValidAsync`, that times out throws a `BrantaPaymentException` (with the cancellation as its `InnerException`). A canceled `CancellationToken` is still rethrown as `OperationCanceledException`.
+
+- `ConfigureBrantaServices` no longer sets a 30 second timeout on every `HttpClient` in the host app. 4.x used `ConfigureHttpClientDefaults`, which changed all of them. It now registers a named `"Branta"` client, so the app's other clients keep their own timeout (100 seconds by default, unless the app sets one). Branta's calls are limited by `BrantaApiOptions.Timeout`, 30 seconds by default.
 
 ### Removed
 - **Breaking:** `PaymentBuilder.SetChildPlatform` and `Payment.ChildPlatform`, deprecated since `brand` was added in 4.5.0. Use `SetBrand` and `Payment.Brand`.

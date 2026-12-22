@@ -528,35 +528,19 @@ public class ApiKeyEnvironmentTests
     }
 
     [Fact]
-    public void TheDefaultHttpClient_UsesTheTimeout()
+    public void TheDefaultHttpClient_LeavesTheLimitToBrantaClient()
     {
         var factoryType = typeof(BrantaService).GetNestedType("DefaultHttpClientFactory", System.Reflection.BindingFlags.NonPublic)!;
+        var factory = (IHttpClientFactory)Activator.CreateInstance(factoryType)!;
 
-        var defaultClient = ((IHttpClientFactory)Activator.CreateInstance(factoryType, new BrantaApiOptions().GetTimeout())!).CreateClient("");
-        var custom = ((IHttpClientFactory)Activator.CreateInstance(factoryType, TimeSpan.FromSeconds(7))!).CreateClient("");
-
-        Assert.Equal(TimeSpan.FromSeconds(30), defaultClient.Timeout);
-        Assert.Equal(TimeSpan.FromSeconds(7), custom.Timeout);
-    }
-
-    [Fact]
-    public void TheServicesOwnClients_DoNotShareATimeout()
-    {
-        var factoryType = typeof(BrantaService).GetNestedType("DefaultHttpClientFactory", System.Reflection.BindingFlags.NonPublic)!;
-
-        var first = ((IHttpClientFactory)Activator.CreateInstance(factoryType, TimeSpan.FromSeconds(1))!).CreateClient("");
-        var second = ((IHttpClientFactory)Activator.CreateInstance(factoryType, TimeSpan.FromSeconds(2))!).CreateClient("");
-
-        Assert.NotSame(first, second);
-        Assert.Equal(TimeSpan.FromSeconds(1), first.Timeout);
-        Assert.Equal(TimeSpan.FromSeconds(2), second.Timeout);
+        // Every limit comes from BrantaApiOptions.Timeout, enforced per call, so a later change to the option counts.
+        Assert.Equal(Timeout.InfiniteTimeSpan, factory.CreateClient("").Timeout);
     }
 
     [Theory]
-    [InlineData(null, 30)]
-    [InlineData(10, 10)]
-    [InlineData(0, 30)]
-    public void ConfigureBrantaServices_AppliesTheTimeoutToHttpClients(int? seconds, int expectedSeconds)
+    [InlineData(null)]
+    [InlineData(10)]
+    public void ConfigureBrantaServices_DoesNotChangeTheTimeoutOfOtherHttpClients(int? seconds)
     {
         var options = new BrantaApiOptions
         {
@@ -564,10 +548,44 @@ public class ApiKeyEnvironmentTests
             Timeout = seconds is null ? null : TimeSpan.FromSeconds(seconds.Value),
         };
         using var provider = new ServiceCollection().ConfigureBrantaServices(options).BuildServiceProvider();
+        var factory = provider.GetRequiredService<IHttpClientFactory>();
 
-        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient();
+        // The framework default (100 seconds), the same as without Branta.
+        Assert.Equal(TimeSpan.FromSeconds(100), factory.CreateClient().Timeout);
+        Assert.Equal(TimeSpan.FromSeconds(100), factory.CreateClient("some-other-client").Timeout);
+        Assert.Equal(Timeout.InfiniteTimeSpan, factory.CreateClient(BrantaClient.HttpClientName).Timeout);
+    }
 
-        Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), client.Timeout);
+    [Fact]
+    public void ConfigureBrantaServices_KeepsAnotherClientsOwnTimeout()
+    {
+        var services = new ServiceCollection();
+        services.AddHttpClient("mine", client => client.Timeout = TimeSpan.FromSeconds(3));
+        services.ConfigureBrantaServices(new BrantaApiOptions { Environment = BrantaEnvironment.Localhost, Timeout = TimeSpan.FromSeconds(10) });
+        using var provider = services.BuildServiceProvider();
+
+        Assert.Equal(TimeSpan.FromSeconds(3), provider.GetRequiredService<IHttpClientFactory>().CreateClient("mine").Timeout);
+    }
+
+    [Fact]
+    public async Task ConfigureBrantaServices_ServiceEnforcesTheTimeout()
+    {
+        var handler = new HangingHandler();
+        var services = new ServiceCollection();
+        services.ConfigureBrantaServices(new BrantaApiOptions
+        {
+            Environment = BrantaEnvironment.Staging,
+            Timeout = TimeSpan.FromMilliseconds(100),
+        });
+        services.AddHttpClient(BrantaClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var service = scope.ServiceProvider.GetRequiredService<IBrantaService>();
+
+        var result = await service.VerifyAsync(ScanUri);
+
+        Assert.Equal(VerifyStatus.Incomplete, result.Status);
+        Assert.Equal(1, handler.Calls);
     }
 
     [Fact]
