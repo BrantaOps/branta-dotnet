@@ -160,6 +160,7 @@ public class BrantaServiceTests
         var result = await _service.VerifyAsync($"bitcoin:{BitcoinAddress}");
 
         ExpectUnknown(result);
+        Assert.Equal("", result.VerifyUrl);
         _clientMock.Verify(c => c.GetPaymentsAsync(It.IsAny<string>(), It.IsAny<BrantaApiOptions?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -210,7 +211,7 @@ public class BrantaServiceTests
         var result = await _service.VerifyAsync($"lightning:{Bolt11Invoice}");
 
         ExpectTampered(result);
-        Assert.Equal($"http://localhost:3000/v2/verify/{Bolt11Invoice}", result.VerifyUrl);
+        Assert.Equal($"http://localhost:3000/v2/verify/{EncryptedBolt11}", result.VerifyUrl);
         Assert.DoesNotContain("#", result.VerifyUrl);
     }
 
@@ -529,6 +530,70 @@ public class BrantaServiceTests
         _aesEncryptionMock.Setup(e => e.Decrypt(EncryptedBolt11, Bolt11Hash)).Throws(new Exception("auth tag mismatch"));
 
         ExpectUnknown(await _service.VerifyAsync(Bolt11Invoice));
+    }
+
+    [Theory]
+    [InlineData(BitcoinAddress)]
+    [InlineData($"bitcoin:{BitcoinAddress}")]
+    [InlineData("0x1111111111111111111111111111111111111111")]
+    [InlineData("not a payment")]
+    public async Task Verify_NothingEncryptedToLink_HasNoVerifyUrl(string input)
+    {
+        var result = await _service.VerifyAsync(input);
+
+        ExpectUnknown(result);
+        Assert.Equal("", result.VerifyUrl);
+    }
+
+    [Theory]
+    [InlineData("LNBC100N1PTEST")]
+    [InlineData("ARK1QTEST")]
+    [InlineData("SP1QTEST")]
+    [InlineData("SPARK1QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7LQPZRY9X8GF2TVDW0S3JN54KHCE6MUA7LQPZRY9X8GF2TVDW0S3JN54KHCE6MUA7LQPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L")]
+    public async Task Verify_IncompleteDerivedKeyLookup_LinksTheEncryptedValue(string input)
+    {
+        var normalized = input.ToLowerInvariant();
+        _aesEncryptionMock.Setup(e => e.Encrypt(normalized, normalized.ToNormalizedHash(), true)).Returns("encrypted-value");
+        _clientMock
+            .Setup(c => c.GetPaymentsAsync("encrypted-value", It.IsAny<BrantaApiOptions?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IncompleteError("InternalServerError"));
+
+        var result = await _service.VerifyAsync(input);
+
+        ExpectIncomplete(result);
+        Assert.Equal("http://localhost:3000/v2/verify/encrypted-value", result.VerifyUrl);
+    }
+
+    [Fact]
+    public async Task Verify_UnverifiableInstructionWithInvoice_LinksTheEncryptedValue()
+    {
+        var result = await _service.VerifyAsync($"lightning:{Bolt11Invoice}?lno=lno1qqq");
+
+        ExpectUnknown(result);
+        Assert.Equal($"http://localhost:3000/v2/verify/{EncryptedBolt11}", result.VerifyUrl);
+        _clientMock.Verify(c => c.GetPaymentsAsync(It.IsAny<string>(), It.IsAny<BrantaApiOptions?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Verify_UnverifiableInstructionWithInvoice_WhenEncryptionFails_HasNoVerifyUrl()
+    {
+        _aesEncryptionMock.Setup(e => e.Encrypt(Bolt11Invoice, Bolt11Hash, true)).Throws(new Exception("Encryption failed"));
+
+        var result = await _service.VerifyAsync($"lightning:{Bolt11Invoice}?lno=lno1qqq");
+
+        ExpectUnknown(result);
+        Assert.Equal("", result.VerifyUrl);
+    }
+
+    [Fact]
+    public async Task Verify_TamperedInvoiceUri_WhenEncryptionFails_StaysTamperedWithNoVerifyUrl()
+    {
+        _aesEncryptionMock.Setup(e => e.Encrypt(Bolt11Invoice, Bolt11Hash, true)).Throws(new Exception("Encryption failed"));
+
+        var result = await _service.VerifyAsync($"lightning:{Bolt11Invoice}?bc={BitcoinAddress}&tb={EthAddress}");
+
+        ExpectTampered(result);
+        Assert.Equal("", result.VerifyUrl);
     }
 
     [Fact]

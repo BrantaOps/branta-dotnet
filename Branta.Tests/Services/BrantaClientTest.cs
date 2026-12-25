@@ -72,7 +72,7 @@ public class BrantaClientTest
 
         Assert.True(match.Success);
         Assert.Equal(match.Groups[1].Value, ProjectVersion());
-        Assert.Equal("5.0.0", ProjectVersion());
+        Assert.Equal("5.0.1", ProjectVersion());
     }
 
     private static BrantaClient CreateClient(HttpMessageHandler handler)

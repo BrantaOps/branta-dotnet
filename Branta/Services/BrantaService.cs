@@ -44,7 +44,6 @@ public class BrantaService : IBrantaService
     public async Task<VerifyResult> VerifyAsync(string input, BrantaApiOptions? options = null, CancellationToken cancellationToken = default)
     {
         var parser = new QRParser(input);
-        var lookup = parser.OnChainEncryptionText ?? parser.Destination ?? "";
 
         try
         {
@@ -52,7 +51,7 @@ public class BrantaService : IBrantaService
 
             if (parser.HasUnverifiableInstruction)
             {
-                return Unknown(options, lookup);
+                return Unknown(parser, options);
             }
 
             if (parser.HasBrantaParams())
@@ -63,7 +62,7 @@ public class BrantaService : IBrantaService
                     .ToList();
                 if (expectedOnChainAddress == null && additionalValues.Count == 0)
                 {
-                    return Unknown(options, lookup);
+                    return Unknown(parser, options);
                 }
 
                 var (payments, verifyUrl) = await LookupByBrantaId(
@@ -80,7 +79,7 @@ public class BrantaService : IBrantaService
             var destination = parser.Destination!;
             if (destination.GetDerivedKeyType() == null)
             {
-                return Unknown(options, destination);
+                return Unknown(parser, options);
             }
 
             var derived = await LookupByDerivedKey(destination, options, cancellationToken);
@@ -88,11 +87,11 @@ public class BrantaService : IBrantaService
         }
         catch (TamperedError)
         {
-            return new VerifyResult { Status = VerifyStatus.Tampered, VerifyUrl = BuildVerifyUrl(options, lookup) };
+            return new VerifyResult { Status = VerifyStatus.Tampered, VerifyUrl = UnresolvedVerifyUrl(parser, options) };
         }
         catch (IncompleteError)
         {
-            return new VerifyResult { Status = VerifyStatus.Incomplete, VerifyUrl = BuildVerifyUrl(options, lookup) };
+            return new VerifyResult { Status = VerifyStatus.Incomplete, VerifyUrl = UnresolvedVerifyUrl(parser, options) };
         }
     }
 
@@ -243,10 +242,7 @@ public class BrantaService : IBrantaService
         CancellationToken cancellationToken)
     {
         var normalizedDestination = destinationValue.ToLowerInvariant();
-        var lookupValue = _aesEncryption.Encrypt(
-            normalizedDestination,
-            normalizedDestination.ToNormalizedHash(),
-            true);
+        var lookupValue = DerivedLookupValue(normalizedDestination);
 
         var payments = await _client.GetPaymentsAsync(lookupValue, options, cancellationToken);
 
@@ -261,6 +257,30 @@ public class BrantaService : IBrantaService
         }
 
         return (bound, BuildVerifyUrl(options, lookupValue, keys));
+    }
+
+    private string DerivedLookupValue(string normalizedDestination)
+        => _aesEncryption.Encrypt(normalizedDestination, normalizedDestination.ToNormalizedHash(), true);
+
+    /// <summary>
+    /// The link for a result that did not come back from a lookup. It carries <c>branta_id</c> or an encrypted value, never a
+    /// readable destination, because opening the link sends its path to Branta. Empty when there is neither.
+    /// </summary>
+    private string UnresolvedVerifyUrl(QRParser parser, BrantaApiOptions? options)
+    {
+        if (!string.IsNullOrEmpty(parser.OnChainEncryptionText)) return BuildVerifyUrl(options, parser.OnChainEncryptionText);
+
+        var destination = parser.Destination;
+        if (destination?.GetDerivedKeyType() == null) return "";
+        try
+        {
+            return BuildVerifyUrl(options, DerivedLookupValue(destination.ToLowerInvariant()));
+        }
+        catch
+        {
+            // Encryption failed. A missing link is better than a readable one, and the status still stands.
+            return "";
+        }
     }
 
     private bool DecryptDerivedKeyDestinations(Payment payment, string plainValue, Dictionary<string, string> keys)
@@ -420,8 +440,8 @@ public class BrantaService : IBrantaService
         }
     }
 
-    private VerifyResult Unknown(BrantaApiOptions? options, string lookup)
-        => new() { Status = VerifyStatus.Unknown, VerifyUrl = BuildVerifyUrl(options, lookup) };
+    private VerifyResult Unknown(QRParser parser, BrantaApiOptions? options)
+        => new() { Status = VerifyStatus.Unknown, VerifyUrl = UnresolvedVerifyUrl(parser, options) };
 
     private static IReadOnlyList<Destination> MatchedDestinationsFrom(List<Payment> payments) =>
         payments.SelectMany(payment => payment.Destinations.Where(d => !d.IsEncrypted)).ToList();
